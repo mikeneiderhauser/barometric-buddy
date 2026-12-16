@@ -10,15 +10,16 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
 
 ## Status (handoff from claude.ai chat, 2026-12-16)
 
-- Compiles cleanly (`-Wall -Wextra`, no warnings in `src/`): ~1.38 MB flash, 16% RAM.
+- Compiles cleanly (`-Wall -Wextra`, no warnings in `src/`). **First local build 2026-12-16** (S3 env)
+  with status LED, CSV export and ntfy system messages: 1.387 MB flash (44% of the 3 MB slot), 16% RAM, against the registry versions
+  (AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1, ArduinoJson 7.4.3, PubSubClient 2.8, BME280 lib 2.3.0) with
+  no API changes needed. `esp32dev` not compiled yet (1.5 MB slot).
 - **Never run on hardware.** First job: flash it, watch serial, and check sensor detection, Wi-Fi portal,
   NTP, history, rate calculation, rules and each notifier.
-- The cloud build couldn't reach the PlatformIO registry, so it compiled against the **GitHub HEAD**
-  of each library (vendored in `lib/`), not the versions pinned in `platformio.ini`. The first local
-  `pio run` may show small API differences, most likely in ESPAsyncWebServer 3.x or ArduinoJson 7.
-- Target board: ESP32-S3 **N16R8** (16 MB flash, 8 MB octal PSRAM). Mike has an S3 board plugged in
-  but hasn't confirmed it's an N16R8. Check the module marking or run `pio pkg exec -- esptool.py flash_id`
-  before flashing. An N8R2 boot-loops with the OPI PSRAM setting (README "Other boards" has the changes).
+- Target board: ESP32-S3 **N16R8** (16 MB flash, 8 MB octal PSRAM). **Confirmed 2026-12-16** on Mike's
+  test board with esptool: ESP32-S3 (QFN56) rev v0.2, embedded 8 MB PSRAM, 16 MB quad flash (Boya),
+  CH343 USB-serial on COM6, MAC xx:xx:xx:59:15:cc, so device id `5915cc` (AP `PressureMon-5915cc`).
+  An N8R2 would boot-loop with the OPI PSRAM setting (README "Other boards" has the changes).
 - Test board: ESP32-S3 with a **BME280** on I2C GPIO 8/9 (the same sensor as the old ESPHome unit,
   address 0x76). Also on hand: AHT20 + BMP280 combo board. BMP280-only is supported too.
 
@@ -28,6 +29,8 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
   S3 test board's BME280 from 3V3). Pins come from build flags, defaults in `src/Shared.h`.
 - S3: avoid GPIO 35–37 (octal PSRAM), 0/3/45/46 (strapping), 19/20 (native USB).
 - Classic ESP32: avoid GPIO 6–11 (flash), 0/2/5/12/15 (strapping), 34–39 (input only).
+- Status LED: S3 WS2812 on GPIO 48 (Mike's board needs the "RGB" solder bridge closed; open as of
+  2026-12-16), classic ESP32 plain LED on GPIO 2. `Led::pinAllowed` lists the pins the UI may pick.
 - GPIO 0 (BOOT) held 6 s while running = factory reset.
 - Serial logs: UART ("COM") USB port at 115200 (`ARDUINO_USB_CDC_ON_BOOT=0`).
 
@@ -66,10 +69,11 @@ conventions and reference implementations:
 | `Sensors.*` | detect + read BME280 / AHT20+BMP280 / BMP280 (chip ID 0x60 vs 0x58 tells BME from BMP) |
 | `History.*` | 48 h RAM ring (PSRAM; 24 h in heap without PSRAM) + per-UTC-day files `/h/<day>.bin` on LittleFS; least-squares rate |
 | `AlertEngine.*` | per-rule state machine (hysteresis, cooldown, reminders, cleared messages) |
-| `Notify.*` | FreeRTOS task + queue sending ntfy (JSON publish), Discord, webhook with retries |
+| `Notify.*` | FreeRTOS task + queue sending ntfy (JSON publish), Discord, webhook with retries (no retry on 4xx except 429). `AlertKind::System` = ntfy-only device messages (`Notify::system`), triggered from `main.cpp` `systemMessages()`: startup/update (last fw in NVS `pm/fw`), warm-up done, sensor lost/back |
 | `MqttHA.*` | PubSubClient; HA discovery, retained state JSON, event entity; **main loop only** |
+| `Led.*` | status LED task (WS2812 via `rgbLedWrite`, or PWM); state priority OTA > alert > sensor fault > approaching > AP > connecting > normal; reads AlertEngine's lock-free LED summary |
 | `Net.*` | STA + fallback AP `PressureMon-<id>` with captive DNS, mDNS `pressuremon-<id>.local`, NTP |
-| `WebUI.*` | ESPAsyncWebServer: `/`, `/api/*`, `/update` (OTA); basic auth user `admin` |
+| `WebUI.*` | ESPAsyncWebServer: `/`, `/api/*`, `/update` (OTA); basic auth user `admin`. `/api/export.csv` streams via `beginChunkedResponse` (day files by offset, then `History::ramSince` for the unflushed tail) |
 | `Config.*` | `AppConfig` + alert rules, JSON in `/config.json` on LittleFS |
 | `web/index.html` | single-page UI: dashboard (canvas charts), settings, rules editor, system |
 
@@ -106,8 +110,7 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
    `firmware.bin` / `firmware.factory.bin` of each to releases. First compile of `esp32dev` happens here
    unless Mike asks earlier.
 4. Web flasher page (like net2rf-led `docs/flash/`) for flashing units from a browser.
-5. CSV export of history (needs a chunked response; 30 days is too big for AsyncResponseStream).
-6. Optional: Pushover destination, CA-bundle TLS verification,
+5. Optional: Pushover destination, CA-bundle TLS verification,
    3D-printed enclosure (two chambers: board pocket + vented sensor chamber; the S3 devkit has no mounting holes).
 
 ## Notes on Mike's preferences

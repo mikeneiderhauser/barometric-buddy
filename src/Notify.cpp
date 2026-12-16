@@ -44,6 +44,7 @@ int postWithRetry(const String& url, const String& body, const String& bearer) {
   for (int attempt = 0; attempt < 3; attempt++) {
     code = postJson(url, body, bearer);
     if (code >= 200 && code < 300) return code;
+    if (code >= 400 && code < 500 && code != 429) return code;  // bad topic/token/URL: retrying won't help
     vTaskDelay(pdMS_TO_TICKS(5000 * (attempt + 1)));
   }
   return code;
@@ -71,13 +72,14 @@ void task(void*) {
       continue;
     }
 
+    const bool sys = ev.kind == AlertKind::System;
     bool nEn, dEn, wEn, mEn;
     String nServer, nTopic, nToken, dUrl, wUrl, name;
     {
       Lock l(cfgMutex);
-      nEn = cfg.ntfyEnabled && cfg.ntfyTopic.length() && (ev.dests & DEST_NTFY);
+      nTopic = sys && cfg.ntfySysTopic.length() ? cfg.ntfySysTopic : cfg.ntfyTopic;
+      nEn = cfg.ntfyEnabled && nTopic.length() && (ev.dests & DEST_NTFY) && (!sys || cfg.ntfySystem);
       nServer = cfg.ntfyServer;
-      nTopic = cfg.ntfyTopic;
       nToken = cfg.ntfyToken;
       dEn = cfg.discordEnabled && cfg.discordUrl.length() && (ev.dests & DEST_DISCORD);
       dUrl = cfg.discordUrl;
@@ -86,6 +88,8 @@ void task(void*) {
       mEn = cfg.mqttEnabled && (ev.dests & DEST_HA);
       name = cfg.deviceName;
     }
+    if (sys) dEn = wEn = mEn = false;  // system messages are ntfy only
+    if (sys && !nEn) continue;          // nothing to do, keep the last alert status
 
     String title = Notify::title(ev, name);
     String msg = Notify::message(ev);
@@ -102,10 +106,13 @@ void task(void*) {
       d["topic"] = nTopic;
       d["title"] = title;
       d["message"] = msg;
-      bool urgent = ev.kind == AlertKind::Alert || ev.kind == AlertKind::Reminder;
+      bool urgent = ev.kind == AlertKind::Alert || ev.kind == AlertKind::Reminder || sys;
       d["priority"] = urgent ? ev.priority : 3;
+      // Tapping the notification opens the dashboard (works when the phone is on the same network)
+      if (WiFi.status() == WL_CONNECTED) d["click"] = "http://" + WiFi.localIP().toString() + "/";
       JsonArray tags = d["tags"].to<JsonArray>();
-      if (ev.kind == AlertKind::Cleared) tags.add("white_check_mark");
+      if (sys) tags.add(ev.tag[0] ? ev.tag : "information_source");
+      else if (ev.kind == AlertKind::Cleared) tags.add("white_check_mark");
       else if (ev.kind == AlertKind::Test) tags.add("test_tube");
       else if (ev.dir > 0) tags.add(ev.isLevel ? "arrow_up" : "chart_with_upwards_trend");
       else tags.add(ev.isLevel ? "arrow_down" : "chart_with_downwards_trend");
@@ -161,8 +168,23 @@ void begin() {
 }
 
 void dispatch(const AlertEvent& ev) {
-  if (queue) xQueueSend(queue, &ev, 0);
+  if (queue && xQueueSend(queue, &ev, 0) != pdTRUE)
+    Serial.printf("[notify] queue full, dropped '%s'\n", ev.rule);
   MqttHA::queueEvent(ev);
+}
+
+void system(const char* title, const String& text, uint8_t priority, const char* tag) {
+  AlertEvent ev{};
+  ev.kind = AlertKind::System;
+  ev.priority = priority < 1 ? 1 : (priority > 5 ? 5 : priority);
+  ev.dests = DEST_NTFY;
+  ev.value = ev.threshold = ev.pressure = NAN;
+  ev.t = timeValid() ? nowEpoch() : 0;
+  strlcpy(ev.rule, title, sizeof(ev.rule));
+  strlcpy(ev.text, text.c_str(), sizeof(ev.text));
+  strlcpy(ev.tag, tag ? tag : "", sizeof(ev.tag));
+  Serial.printf("[notify] system: %s: %s\n", ev.rule, ev.text);
+  if (queue && xQueueSend(queue, &ev, 0) != pdTRUE) Serial.println("[notify] queue full, dropped system message");
 }
 
 String status() {
@@ -172,6 +194,7 @@ String status() {
 
 const char* eventType(const AlertEvent& ev) {
   if (ev.kind == AlertKind::Test) return "test";
+  if (ev.kind == AlertKind::System) return "system";
   if (ev.kind == AlertKind::Cleared) return "cleared";
   if (ev.isLevel) return ev.dir > 0 ? "above" : "below";
   return ev.dir > 0 ? "rising" : "falling";
@@ -180,6 +203,7 @@ const char* eventType(const AlertEvent& ev) {
 String title(const AlertEvent& ev, const String& name) {
   switch (ev.kind) {
     case AlertKind::Test: return name + ": test notification";
+    case AlertKind::System: return name + ": " + ev.rule;
     case AlertKind::Cleared: return name + ": " + ev.rule + " cleared";
     case AlertKind::Reminder: return name + ": " + ev.rule + " (still active)";
     default: return name + ": " + ev.rule;
@@ -187,6 +211,7 @@ String title(const AlertEvent& ev, const String& name) {
 }
 
 String message(const AlertEvent& ev) {
+  if (ev.kind == AlertKind::System) return ev.text;
   String p = isnan(ev.pressure) ? String("--") : String(ev.pressure, 1);
   if (ev.kind == AlertKind::Test) {
     return "Notifications are working. Now " + p + " mbar, rate " +

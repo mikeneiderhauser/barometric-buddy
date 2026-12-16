@@ -300,6 +300,26 @@ void writeJson(Print& out, uint32_t fromT, uint32_t toT, size_t maxPoints) {
   out.print('}');
 }
 
+size_t readDayChunk(uint32_t day, size_t offset, HistRec* buf, size_t max) {
+  Lock l(fsMutex);
+  File f = LittleFS.open(dayPath(day), "r");
+  if (!f) return 0;
+  size_t got = 0;
+  if (f.seek(offset)) got = f.read(reinterpret_cast<uint8_t*>(buf), max * sizeof(HistRec)) / sizeof(HistRec);
+  f.close();
+  return got;
+}
+
+size_t ramSince(uint32_t afterT, HistRec* buf, size_t max) {
+  Lock l(dataMutex);
+  // find the first record newer than afterT (the ring is in time order)
+  size_t i = cnt;
+  while (i > 0 && at(i - 1).t > afterT) i--;
+  size_t n = 0;
+  for (; i < cnt && n < max; i++) buf[n++] = at(i);
+  return n;
+}
+
 void clearAll() {
   {
     Lock l(dataMutex);

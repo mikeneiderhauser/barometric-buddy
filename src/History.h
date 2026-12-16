@@ -26,4 +26,8 @@ size_t pendingCount();
 // Bucket-averaged JSON for charts: {"t":[..],"p":[..],"tc":[..],"rh":[..]}
 void writeJson(Print& out, uint32_t fromT, uint32_t toT, size_t maxPoints);
 void clearAll();
+// For streaming exports. Records of one day file from byte offset (locks fs per call):
+size_t readDayChunk(uint32_t day, size_t offset, HistRec* buf, size_t max);
+// Records in RAM newer than afterT, oldest first (covers the not-yet-flushed tail):
+size_t ramSince(uint32_t afterT, HistRec* buf, size_t max);
 }  // namespace History

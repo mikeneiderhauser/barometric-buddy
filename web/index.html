@@ -29,6 +29,7 @@ legend{font-weight:650;padding:0 6px}
 input[type=text],input[type=password],input[type=number],input[type=url],select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
 input[type=checkbox]{width:18px;height:18px}
 .btn{background:var(--acc);color:#fff;border:0;border-radius:7px;padding:8px 16px;font:inherit;font-weight:600;cursor:pointer}
+a.btn{text-decoration:none;display:inline-block}
 .btn.sec{background:var(--bg);color:var(--fg);border:1px solid var(--line)}.btn.danger{background:#c92a2a}
 .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{color:var(--mut);width:40%}
@@ -77,6 +78,10 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="row"><label>Topic</label><input type="text" name="ntfyTopic" placeholder="long-random-topic-name"></div>
  <div class="hint">On the public server anyone who knows the topic can read it, so make it long and random. Subscribe to it in the ntfy app.</div>
  <div class="row"><label>Access token (optional)</label><input type="password" name="ntfyToken"></div>
+ <div class="row"><label>System messages</label><input type="checkbox" name="ntfySys"></div>
+ <div class="hint">Startup (with restart reason) and firmware updates, "monitoring active" once the rate is available, and sensor lost / back.</div>
+ <div class="row"><label>System topic (optional)</label><input type="text" name="ntfySysTopic" placeholder="same as alerts"></div>
+ <div class="hint">Use a separate topic to keep device messages apart from pressure alerts, for example muted in the ntfy app.</div>
 </fieldset>
 
 <fieldset><legend>Home Assistant (MQTT)</legend>
@@ -98,6 +103,23 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <fieldset><legend>Generic webhook (JSON POST)</legend>
  <div class="row"><label>Enabled</label><input type="checkbox" name="hookEn"></div>
  <div class="row"><label>URL</label><input type="url" name="hookUrl" placeholder="https://example.com/hook"></div>
+</fieldset>
+
+<fieldset><legend>Status LED</legend>
+ <div class="row"><label>Show</label><select name="ledMode" data-num><option value="2">Device status and alerts</option><option value="1">Device status only</option><option value="0">Off</option></select></div>
+ <div class="hint">Alert red: slow pulse = falling / below, double blink = rising / above. Amber pulse = approaching an alert.
+  Blue blink = setup network on, cyan = connecting, purple = sensor not responding, white flicker = firmware update.</div>
+ <div class="row"><label>Brightness (%)</label><input type="number" min="1" max="100" name="ledBri"></div>
+ <div class="row"><label>Heartbeat when normal</label><input type="checkbox" name="ledBeat"></div>
+ <div class="hint">A short dim green blink every 5 s, so you can see it's running. Off = dark when all is well.</div>
+ <div class="row"><label>"Approaching" at (% of threshold)</label><input type="number" min="0" max="99" name="ledNear"></div>
+ <div class="hint">Rate rules: amber once the rate reaches this share of the threshold. Level rules: within the "clear after" distance. 0 turns it off. Each rule's "Show on LED" box picks which rules count.</div>
+ <div class="row"><label>Quiet hours (start / end hour)</label><div class="actions" style="flex-wrap:nowrap"><input type="number" min="0" max="23" name="ledQs"><input type="number" min="0" max="23" name="ledQe"></div></div>
+ <div class="hint">LED off between these hours (local time, 0-23). The same hour twice means no quiet hours.</div>
+ <div class="row"><label>Show alerts in quiet hours</label><input type="checkbox" name="ledQa"></div>
+ <div class="row"><label>LED GPIO</label><input type="number" min="-1" max="48" name="ledPin"></div>
+ <div class="row"><label>RGB LED (WS2812)</label><input type="checkbox" name="ledRgb"></div>
+ <div class="hint">S3 boards: RGB LED on GPIO 48 (on YD-ESP32-S3 style boards, bridge the "RGB" pads first). Classic ESP32 devkits: plain LED on GPIO 2. -1 = no LED. Changing the pin or type reboots the device.</div>
 </fieldset>
 
 <fieldset><legend>Wi-Fi</legend>
@@ -130,6 +152,8 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <div class="card"><table id="systable"></table></div>
 <div class="card" style="margin-top:12px"><b>Notifications</b><p class="sub" id="notifystat"></p>
  <div class="actions"><button class="btn" id="testbtn">Send test notification</button><span class="msg" id="testmsg"></span></div></div>
+<div class="card" style="margin-top:12px"><b>Export history (CSV)</b><p class="sub">1-minute readings: time (UTC and local), pressure, sea-level pressure, temperature, humidity.</p>
+ <div class="actions"><select id="expdays" style="width:auto"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Everything stored</option></select><a class="btn" id="expbtn" href="/api/export.csv?days=30">Download</a></div></div>
 <div class="card" style="margin-top:12px"><b>Firmware update</b><p class="sub">Upload <code>.pio/build/<span id="fwenv">esp32s3-n16r8</span>/firmware.bin</code> (the build for this board)</p>
  <div class="actions"><input type="file" id="fw" accept=".bin"><button class="btn" id="fwbtn">Upload</button><span class="msg" id="fwmsg"></span></div></div>
 <div class="card" style="margin-top:12px"><b>Maintenance</b><p></p>
@@ -223,15 +247,16 @@ function ruleHtml(r){const lvl=r.type=='level';
       '<div><label>Clear at (% of threshold)</label><input type="number" class="r-clr" min="10" max="100" value="'+(r.clr??75)+'"></div>')+
  '<div><label>Cooldown (min)</label><input type="number" class="r-cool" min="0" max="1440" value="'+(r.cool??60)+'"></div>'+
  '<div><label>Remind every (min, 0=off)</label><input type="number" class="r-rep" min="0" max="1440" value="'+(r.rep??0)+'"></div>'+
- '<div><label>ntfy priority</label><select class="r-pri">'+[[3,'3 default'],[4,'4 high'],[5,'5 urgent']].map(p=>'<option value="'+p[0]+'"'+((r.pri??4)==p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
+ '<div><label>ntfy priority</label><select class="r-pri">'+[[1,'1 min'],[2,'2 low'],[3,'3 default'],[4,'4 high'],[5,'5 max / urgent']].map(p=>'<option value="'+p[0]+'"'+((r.pri??4)==p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
  '</div><div class="rgrid"><div class="dests" style="grid-column:1/-1"><label style="display:inline;color:var(--mut);font-size:12px;margin-right:8px">Send to</label>'+
  DESTS.map(d=>'<label><input type="checkbox" class="r-to" value="'+d[0]+'"'+(!r.to||r.to.includes(d[0])?' checked':'')+'>'+d[1]+'</label>').join('')+
- '<label><input type="checkbox" class="r-nclr"'+(r.nclr!==false?' checked':'')+'>Notify when cleared</label></div></div></div>';}
+ '<label><input type="checkbox" class="r-nclr"'+(r.nclr!==false?' checked':'')+'>Notify when cleared</label>'+
+ '<label><input type="checkbox" class="r-led"'+(r.led!==false?' checked':'')+'>Show on LED</label></div></div></div>';}
 function renderRules(rules){$('#rules').innerHTML=rules.map(ruleHtml).join('');
  $$('#rules .r-del').forEach(b=>b.onclick=()=>b.closest('.rule').remove());}
 function collectRules(){return [...$$('#rules .rule')].map(el=>{const q=c=>el.querySelector(c),num=(c,d)=>{const e=q(c);return e&&e.value!==''?parseFloat(e.value):d};
  const r={id:+el.dataset.id,en:q('.r-en').checked,name:q('.r-name').value,type:el.dataset.type,dir:q('.r-dir').value,thr:num('.r-thr'),
-  cool:num('.r-cool',60),rep:num('.r-rep',0),pri:+q('.r-pri').value,nclr:q('.r-nclr').checked,to:[...el.querySelectorAll('.r-to:checked')].map(c=>c.value)};
+  cool:num('.r-cool',60),rep:num('.r-rep',0),pri:+q('.r-pri').value,nclr:q('.r-nclr').checked,led:q('.r-led').checked,to:[...el.querySelectorAll('.r-to:checked')].map(c=>c.value)};
  if(r.type=='level')r.hyst=num('.r-hyst',1);else{r.win=num('.r-win',60);r.clr=num('.r-clr',75);}return r;});}
 function addRule(type){if($$('#rules .rule').length>=12){alert('Up to 12 rules');return}
  const r=type=='level'?{type,name:'Pressure below 990',dir:'below',thr:990,hyst:1,cool:180,rep:0,pri:4}:{type,name:'Falling 1 mbar/hr',dir:'fall',thr:1,win:60,clr:75,cool:60,rep:0,pri:4};
@@ -247,7 +272,7 @@ async function loadConfig(){try{const c=await api('/api/config');const f=$('#cfg
 $('#cfgform').onsubmit=async e=>{e.preventDefault();const f=e.target,o={rules:collectRules()};
  for(const el of f.elements){if(!el.name)continue;
   if(el.type=='checkbox')o[el.name]=el.checked;
-  else if(el.type=='number'){if(el.value!=='')o[el.name]=parseFloat(el.value)}
+  else if(el.type=='number'||'num' in el.dataset){if(el.value!=='')o[el.name]=parseFloat(el.value)}
   else if(el.type=='password'){if(el.value!=='')o[el.name]=el.value}
   else o[el.name]=el.value;}
  $('#savemsg').textContent='Saving...';
@@ -266,7 +291,7 @@ function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed
  const rows=[['Device ID',s.id],['Firmware',s.fw+' ('+s.env+')'],['Uptime',ut],['Time',s.time],
   ['Wi-Fi',s.wifi?s.ssid+' ('+s.rssi+' dBm)':'not connected'],['IP / host',s.ip+' / '+s.host],
   ['Setup AP',s.ap?'on ('+s.apSsid+')':'off'],['Sensor',s.sensor+(s.sensorWarn?' ('+s.sensorWarn+')':'')],
-  ['Home Assistant (MQTT)',s.mqtt],['History in RAM',s.histRam+' min ('+s.histPending+' not yet saved)'],
+  ['Home Assistant (MQTT)',s.mqtt],['Status LED',s.led],['History in RAM',s.histRam+' min ('+s.histPending+' not yet saved)'],
   ['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+(s.psram?', PSRAM '+kb(s.psram):'')]];
  if(s.env)$('#fwenv').textContent=s.env;
  $('#systable').innerHTML=rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+String(r[1]).replace(/</g,'&lt;')+'</td></tr>').join('');
@@ -284,5 +309,6 @@ $('#fwbtn').onclick=()=>{const f=$('#fw').files[0];if(!f){$('#fwmsg').textConten
   $('#fwmsg').textContent=x.status==200?'Done. Rebooting...':'Failed: '+(err||'HTTP '+x.status);if(x.status==200)setTimeout(()=>location.reload(),12000)};
  x.onerror=()=>{$('#fwmsg').textContent='Upload error'};x.send(fd)};
 
+$('#expdays').onchange=e=>{$('#expbtn').href='/api/export.csv?days='+e.target.value};
 loadStatus();loadHistory();setInterval(loadStatus,15000);setInterval(loadHistory,120000);
 </script></body></html>

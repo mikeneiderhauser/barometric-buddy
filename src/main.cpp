@@ -7,11 +7,15 @@
 
 #include <Arduino.h>
 #include <LittleFS.h>
+#include <Preferences.h>
+#include <WiFi.h>
+#include <esp_system.h>
 #include <time.h>
 
 #include "AlertEngine.h"
 #include "Config.h"
 #include "History.h"
+#include "Led.h"
 #include "MqttHA.h"
 #include "Net.h"
 #include "Notify.h"
@@ -24,6 +28,7 @@ SemaphoreHandle_t cfgMutex = nullptr;
 LiveData live;
 volatile bool g_requestReboot = false;
 volatile bool g_requestReconfigure = false;
+volatile uint32_t g_otaLastMs = 0;
 
 bool timeValid() { return time(nullptr) > 1700000000; }
 uint32_t nowEpoch() { return (uint32_t)time(nullptr); }
@@ -106,6 +111,82 @@ void finishMinute(uint32_t minute) {
   MqttHA::publishState();
 }
 
+// ---- System messages to ntfy: startup / firmware update, warm-up done, sensor lost / back ----
+String prevFw;                 // firmware version of the previous boot (NVS), "" if unknown
+bool startupSent = false, warmupSent = false, sensorLostSent = false;
+uint32_t sensorBadSince = 0;
+
+const char* resetReason(bool& abnormal) {
+  abnormal = false;
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_SW: return "restart (settings, update or reboot button)";
+    case ESP_RST_EXT: return "reset button";
+    case ESP_RST_DEEPSLEEP: return "wake from sleep";
+    case ESP_RST_BROWNOUT: abnormal = true; return "brownout (supply voltage dipped)";
+    case ESP_RST_PANIC: abnormal = true; return "crash";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: abnormal = true; return "watchdog (firmware hung)";
+    default: return "other";
+  }
+}
+
+void rememberFirmware() {
+  Preferences p;
+  if (!p.begin("pm", false)) return;
+  prevFw = p.getString("fw", "");
+  if (prevFw != FW_VERSION) p.putString("fw", FW_VERSION);
+  p.end();
+}
+
+void systemMessages() {
+  if (!startupSent && Net::staConnected()) {
+    startupSent = true;
+    bool abnormal;
+    const char* why = resetReason(abnormal);
+    bool updated = prevFw.length() && prevFw != FW_VERSION;
+    String txt;
+    if (updated) txt = "Firmware updated to " FW_VERSION " (was " + prevFw + "). ";
+    else txt = "Firmware " FW_VERSION ". ";
+    txt += "Restart: " + String(why) + ". IP " + WiFi.localIP().toString() + ", Wi-Fi " +
+           String(WiFi.RSSI()) + " dBm. Sensor: " + Sensors::describe() + ".";
+    Notify::system(updated ? "Firmware updated" : "Started", txt, abnormal ? 4 : 2,
+                   abnormal ? "warning" : (updated ? "package" : "arrows_counterclockwise"));
+  }
+
+  if (startupSent && !warmupSent && live.rateValid) {
+    warmupSent = true;
+    char buf[160];
+    snprintf(buf, sizeof(buf),
+             "Rate available %lu min after start (%u-min window). Now %.1f mbar, %+.2f mbar/hr. Alerts are armed.",
+             (unsigned long)(millis() / 60000), (unsigned)cfg.windowMin, (float)live.pressure,
+             (float)live.rate);
+    Notify::system("Monitoring active", buf, 2, "white_check_mark");
+  }
+
+  if (!live.lastReadMs) return;  // no read attempted yet
+  if (!live.sensorOk) {
+    if (!sensorBadSince) sensorBadSince = millis();
+    if (startupSent && !sensorLostSent && millis() - sensorBadSince > 120000) {
+      sensorLostSent = true;
+      String w = Sensors::warning();
+      Notify::system("Sensor problem",
+                     "No pressure readings for 2 min" + (w.length() ? " (" + w + ")" : String("")) +
+                         ". Alerts are paused until it's back. Check the wiring (SDA " +
+                         String(PIN_I2C_SDA) + ", SCL " + String(PIN_I2C_SCL) + ", 3V3).",
+                     4, "warning");
+    }
+  } else {
+    sensorBadSince = 0;
+    if (sensorLostSent) {
+      sensorLostSent = false;
+      Notify::system("Sensor back", "Readings resumed: " + Sensors::describe() + ".", 3,
+                     "white_check_mark");
+    }
+  }
+}
+
 void checkBootButton() {
   if (digitalRead(PIN_BOOT_BTN) == LOW) {
     if (!bootBtnDownMs) bootBtnDownMs = millis();
@@ -132,8 +213,10 @@ void setup() {
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
 
   if (!LittleFS.begin(true)) Serial.println("[main] LittleFS mount failed");
+  rememberFirmware();
 
   ConfigStore::begin();
+  Led::begin();
   Sensors::begin(PIN_I2C_SDA, PIN_I2C_SCL, cfg.sensorType);
   History::begin();
   AlertEngine::begin();
@@ -151,6 +234,7 @@ void loop() {
   Net::loop();
   MqttHA::loop();
   checkBootButton();
+  systemMessages();
 
   if (millis() - lastSampleMs >= SAMPLE_INTERVAL_MS) {
     lastSampleMs = millis();

@@ -19,6 +19,19 @@ struct RuleState {
 
 std::vector<RuleState> states;
 SemaphoreHandle_t mtx = nullptr;
+volatile int8_t ledDir = 0;
+volatile bool ledNearFlag = false;
+
+// Is a rule that isn't active close to its threshold, on the side that would trigger it?
+bool isNear(const AlertRule& r, float v, uint8_t nearPct) {
+  if (r.isLevel) {
+    if (r.dir > 0) return v >= r.threshold - r.hysteresis;
+    return v <= r.threshold + r.hysteresis;
+  }
+  if (nearPct == 0) return false;
+  float n = r.threshold * nearPct / 100.0f;
+  return (r.dir >= 0 && v >= n) || (r.dir <= 0 && v <= -n);
+}
 
 RuleState& stateFor(uint8_t id) {
   for (RuleState& s : states)
@@ -70,11 +83,15 @@ void begin() { mtx = xSemaphoreCreateMutex(); }
 
 void evaluate(uint32_t now, float pressure, float seaLevel) {
   std::vector<AlertRule> rules;
+  uint8_t nearPct;
   {
     Lock l(cfgMutex);
     rules = cfg.rules;
+    nearPct = cfg.ledNear;
   }
   Lock l(mtx);
+  int8_t newLedDir = 0;
+  bool newLedNear = false;
 
   // forget state of deleted rules
   for (size_t i = 0; i < states.size();) {
@@ -116,7 +133,20 @@ void evaluate(uint32_t now, float pressure, float seaLevel) {
       s.notified = true;
     }
   }
+
+  // LED summary: active rules (even if the value is momentarily unavailable), else "approaching"
+  for (const AlertRule& r : rules) {
+    if (!r.enabled || !r.led) continue;
+    const RuleState& s = stateFor(r.id);
+    if (s.st != 0) newLedDir = (newLedDir < 0 || s.st < 0) ? -1 : 1;
+    else if (nearPct && s.valid && isNear(r, s.value, nearPct)) newLedNear = true;
+  }
+  ledDir = newLedDir;
+  ledNearFlag = newLedNear;
 }
+
+int8_t ledActiveDir() { return ledDir; }
+bool ledNear() { return ledNearFlag; }
 
 bool rising() {
   Lock l(mtx);

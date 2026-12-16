@@ -9,7 +9,7 @@ but it integrates with HA when one is available.
 - Alerts: a list of rules (rate in mbar/hr, or pressure level), each with its own threshold, window, cooldown, reminders, priority and destinations
 - Notifications: **ntfy**, **Home Assistant** (MQTT discovery), **Discord** webhook, generic **JSON webhook**, all at once if you like
 - Web dashboard with charts (6 h to 30 d), settings page, Wi-Fi setup portal, OTA firmware upload
-- History: 1-minute averages on internal flash (LittleFS, ~9.9 MB on the S3, default 60 days kept). No SD card.
+- History: 1-minute averages on internal flash (LittleFS, ~9.9 MB on the S3, default 60 days kept). No SD card. CSV export from the System page.
 - Boards: ESP32-S3 N16R8 (main target) and classic ESP32 devkits (`esp32dev`, e.g. the old ESPHome sensor)
 
 ## Hardware
@@ -103,8 +103,32 @@ Stored format (also what `GET/POST /api/config` uses under `"rules"`):
 | `nclr` | Send a "cleared" message (only if the alert was sent) | true |
 | `pri` | ntfy priority 1–5 | 4 |
 | `to` | Any of `ntfy`, `ha`, `discord`, `webhook` | all |
+| `led` | Show this rule's alert / approaching state on the status LED | true |
 
 A fresh unit starts with two rules: rising and falling at 1.5 mbar/hr over 60 minutes.
+
+## Status LED
+
+The onboard LED shows device state and, optionally, alerts (Settings → Status LED). S3 boards use the
+WS2812 RGB LED on **GPIO 48**; on YD-ESP32-S3 style boards it's only connected once the **"RGB" solder
+pads** are bridged. Classic ESP32 devkits use the plain LED on GPIO 2 (same patterns, no colours).
+
+| Priority | Pattern | Meaning |
+|---|---|---|
+| 1 | white, fast flicker | firmware update in progress |
+| 2 | red, slow pulse | alert active: falling / below |
+| 2 | red, double blink | alert active: rising / above |
+| 3 | purple, 1 blink/s | sensor not responding |
+| 4 | amber, slow pulse | approaching an alert |
+| 5 | blue, 1 s on / 1 s off | setup network (AP) on |
+| 6 | cyan, short blink | connecting to Wi-Fi / waiting for the clock |
+| 7 | off, or a dim green blink every 5 s | normal (`ledBeat`) |
+
+Settings (`/api/config` keys): `ledMode` 0 off / 1 status only / 2 status + alerts (default 2),
+`ledBri` brightness % (20), `ledBeat` heartbeat (false), `ledNear` "approaching" at this % of a rate rule's
+threshold, 0 = off (75; level rules count as approaching within their `hyst`), `ledQs` / `ledQe` quiet hours
+in local time (equal = none), `ledQa` still show alerts in quiet hours (true), `ledPin` (-1 = none) and
+`ledRgb`. Changing the pin or type reboots. Alert and approaching states update once a minute with the rules.
 
 ## Home Assistant
 
@@ -156,8 +180,27 @@ rest:
 ## ntfy
 
 Install the ntfy app and subscribe to the topic. On the public server, anyone who knows the topic can read
-it, so keep it long and random. Messages are sent with ntfy's JSON publish API; alerts use each rule's
-priority, tests and "cleared" messages use the default priority.
+it, so keep it long and random. Messages are sent with ntfy's JSON publish API; alerts and reminders use
+each rule's priority (`pri`), tests and "cleared" messages use the default priority (3). Tapping a
+notification opens the device dashboard (when the phone is on the same network).
+
+**Priority.** ntfy's highest level is **5 (max / urgent)**: long vibration bursts and a pop-over
+notification. Use it for the rule that must wake someone. ntfy has no separate "critical" flag; whether 5
+gets through Do Not Disturb depends on the phone. On Android you can let the ntfy app (or its max-priority
+notification channel) override Do Not Disturb in the system notification settings. On iPhone, true
+Critical Alerts need an Apple entitlement that ntfy doesn't advertise, so don't rely on 5 breaking
+through Do Not Disturb or silent mode there. A Pushover destination (open item) is the option if that matters.
+
+**System messages** (`ntfySys`, on by default) go to the same topic, or to `ntfySysTopic` if set:
+
+| Message | When | ntfy priority |
+|---|---|---|
+| Started / Firmware updated | first Wi-Fi connection after boot: version (and previous version), restart reason, IP, RSSI, sensor | 2, or 4 after a crash, watchdog or brownout |
+| Monitoring active | the dashboard rate (`window`) is available, so alerts are armed | 2 |
+| Sensor problem | no pressure readings for 2 minutes | 4 |
+| Sensor back | readings resumed | 3 |
+
+Failed sends are retried 3 times (5, 10, 15 s apart), except 4xx errors such as a bad topic or token.
 
 ## Web API
 
@@ -165,6 +208,7 @@ priority, tests and "cleared" messages use the default priority.
 |---|---|---|---|
 | GET | `/api/status` | no | live values, rate, alert state, device info |
 | GET | `/api/history?hours=24` | no | bucket-averaged chart data (≤600 points) |
+| GET | `/api/export.csv?days=30` | no | 1-minute history as CSV (1–365 days), streamed; also System → Export history |
 | GET/POST | `/api/config` | yes | settings (secrets masked; empty = keep, `-` = clear) |
 | GET | `/api/scan` | yes | Wi-Fi scan |
 | POST | `/api/test` | yes | test notification to every destination |
@@ -189,6 +233,7 @@ src/AlertEngine.*    per-rule alert state machine
 src/Notify.*         ntfy / Discord / webhook sender task
 src/MqttHA.*         Home Assistant MQTT discovery, state and events
 src/Net.*            Wi-Fi, setup AP + captive portal, mDNS, NTP
+src/Led.*            status LED patterns (own task)
 src/WebUI.*          HTTP API, OTA
 src/Config.*         settings (JSON on LittleFS)
 web/index.html       the web UI (embedded at build time)

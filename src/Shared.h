@@ -20,6 +20,14 @@
 #ifndef I2C_SCL_PIN
 #define I2C_SCL_PIN 9
 #endif
+// Onboard status LED: S3 devkits/clones have a WS2812 RGB LED on GPIO 48 (some boards need the "RGB"
+// solder bridge closed); classic ESP32 devkits have a single-colour LED on GPIO 2.
+#ifndef LED_PIN_DEFAULT
+#define LED_PIN_DEFAULT 48
+#endif
+#ifndef LED_RGB_DEFAULT
+#define LED_RGB_DEFAULT 1
+#endif
 
 // ---- Pins ----
 static constexpr int PIN_I2C_SDA = I2C_SDA_PIN;
@@ -59,6 +67,7 @@ struct LiveData {
 extern LiveData live;
 
 extern volatile bool g_requestReboot;
+extern volatile uint32_t g_otaLastMs;  // millis() of the last OTA chunk received (0 = none)
 extern volatile bool g_requestReconfigure;
 
 bool timeValid();

@@ -4,6 +4,8 @@
 
 #include <vector>
 
+#include "Shared.h"
+
 // Destinations a rule can notify (bit mask)
 enum : uint8_t { DEST_NTFY = 1, DEST_HA = 2, DEST_DISCORD = 4, DEST_WEBHOOK = 8, DEST_ALL = 15 };
 
@@ -27,6 +29,7 @@ struct AlertRule {
   bool notifyClear = true;
   uint8_t priority = 4;      // ntfy priority 1..5
   uint8_t dests = DEST_ALL;
+  bool led = true;           // show this rule's alert / approaching state on the status LED
 };
 
 static constexpr size_t MAX_RULES = 12;
@@ -49,6 +52,17 @@ struct AppConfig {
   uint16_t windowMin = 60;      // window for the rate shown on the dashboard / sent to HA
   std::vector<AlertRule> rules; // filled with defaults by ConfigStore::begin()
 
+  // Status LED
+  uint8_t ledMode = 2;          // 0 off, 1 device status only, 2 status + alerts
+  uint8_t ledBright = 20;       // % of full brightness
+  bool ledBeat = false;         // short dim blink every few seconds when all is normal
+  uint8_t ledNear = 75;         // "approaching": rate at this % of a rule's threshold (0 = off)
+  uint8_t ledQuietStart = 0;    // quiet hours, local time, start hour..end hour (equal = off)
+  uint8_t ledQuietEnd = 0;
+  bool ledQuietAlerts = true;   // still show active alerts during quiet hours
+  int8_t ledPin = LED_PIN_DEFAULT;  // -1 = no LED
+  bool ledRgb = LED_RGB_DEFAULT;    // true: WS2812 RGB, false: plain LED (PWM)
+
   // Storage
   uint16_t retentionDays = 60;
 
@@ -62,6 +76,8 @@ struct AppConfig {
 #endif
   String ntfyServer = "https://ntfy.sh";
   String ntfyToken;
+  bool ntfySystem = true;       // device messages: startup / update, warm-up done, sensor lost / back
+  String ntfySysTopic;          // empty = same topic as alerts
 
   // MQTT / Home Assistant
   bool mqttEnabled = false;

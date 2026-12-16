@@ -2,6 +2,7 @@
 
 #include <LittleFS.h>
 
+#include "Led.h"
 #include "Shared.h"
 
 AppConfig cfg;
@@ -82,6 +83,12 @@ void sanitize() {
     if (r.isLevel && r.dir == 0) r.dir = -1;
     if (r.name.isEmpty()) r.name = "Rule " + String(r.id);
   }
+  cfg.ledMode = clampv<uint8_t>(cfg.ledMode, 0, 2);
+  cfg.ledBright = clampv<uint8_t>(cfg.ledBright, 1, 100);
+  cfg.ledNear = clampv<uint8_t>(cfg.ledNear, 0, 99);
+  cfg.ledQuietStart = clampv<uint8_t>(cfg.ledQuietStart, 0, 23);
+  cfg.ledQuietEnd = clampv<uint8_t>(cfg.ledQuietEnd, 0, 23);
+  if (!Led::pinAllowed(cfg.ledPin)) cfg.ledPin = LED_PIN_DEFAULT;
   cfg.altitudeM = clampv(cfg.altitudeM, -500.0f, 9000.0f);
   cfg.tempOffset = clampv(cfg.tempOffset, -20.0f, 20.0f);
   cfg.humOffset = clampv(cfg.humOffset, -50.0f, 50.0f);
@@ -123,6 +130,7 @@ AlertRule ruleFromJson(JsonObjectConst o) {
   r.hysteresis = o["hyst"] | r.hysteresis;
   r.notifyClear = o["nclr"] | true;
   r.priority = o["pri"] | r.priority;
+  r.led = o["led"] | true;
   if (o["to"].is<JsonArrayConst>()) {
     r.dests = 0;
     for (JsonVariantConst v : o["to"].as<JsonArrayConst>()) {
@@ -190,6 +198,7 @@ void ruleToJson(const AlertRule& r, JsonObject o) {
   o["hyst"] = r.hysteresis;
   o["nclr"] = r.notifyClear;
   o["pri"] = r.priority;
+  o["led"] = r.led;
   JsonArray to = o["to"].to<JsonArray>();
   for (const DestName& d : DESTS)
     if (r.dests & d.bit) to.add(d.name);
@@ -267,9 +276,20 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   JsonArray rules = doc["rules"].to<JsonArray>();
   for (const AlertRule& r : cfg.rules) ruleToJson(r, rules.add<JsonObject>());
   doc["retention"] = cfg.retentionDays;
+  doc["ledMode"] = cfg.ledMode;
+  doc["ledBri"] = cfg.ledBright;
+  doc["ledBeat"] = cfg.ledBeat;
+  doc["ledNear"] = cfg.ledNear;
+  doc["ledQs"] = cfg.ledQuietStart;
+  doc["ledQe"] = cfg.ledQuietEnd;
+  doc["ledQa"] = cfg.ledQuietAlerts;
+  doc["ledPin"] = cfg.ledPin;
+  doc["ledRgb"] = cfg.ledRgb;
   doc["ntfyEn"] = cfg.ntfyEnabled;
   doc["ntfyServer"] = cfg.ntfyServer;
   doc["ntfyTopic"] = cfg.ntfyTopic;
+  doc["ntfySys"] = cfg.ntfySystem;
+  doc["ntfySysTopic"] = cfg.ntfySysTopic;
   doc["mqttEn"] = cfg.mqttEnabled;
   doc["mqttHost"] = cfg.mqttHost;
   doc["mqttPort"] = cfg.mqttPort;
@@ -327,9 +347,29 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
   }
   getNum(o, "retention", cfg.retentionDays);
 
+  getNum(o, "ledMode", cfg.ledMode);
+  getNum(o, "ledBri", cfg.ledBright);
+  getBool(o, "ledBeat", cfg.ledBeat);
+  getNum(o, "ledNear", cfg.ledNear);
+  getNum(o, "ledQs", cfg.ledQuietStart);
+  getNum(o, "ledQe", cfg.ledQuietEnd);
+  getBool(o, "ledQa", cfg.ledQuietAlerts);
+  // the LED driver is set up at boot, so a pin or type change reboots
+  {
+    int8_t pin = cfg.ledPin;
+    getNum(o, "ledPin", pin);
+    if (pin != cfg.ledPin && Led::pinAllowed(pin)) {
+      cfg.ledPin = pin;
+      wifiChanged = true;
+    }
+  }
+  wifiChanged |= getBool(o, "ledRgb", cfg.ledRgb);
+
   getBool(o, "ntfyEn", cfg.ntfyEnabled);
   getStr(o, "ntfyServer", cfg.ntfyServer);
   getStr(o, "ntfyTopic", cfg.ntfyTopic);
+  getBool(o, "ntfySys", cfg.ntfySystem);
+  getStr(o, "ntfySysTopic", cfg.ntfySysTopic);
   getSecret(o, "ntfyToken", cfg.ntfyToken, loading);
 
   netChanged |= getBool(o, "mqttEn", cfg.mqttEnabled);
