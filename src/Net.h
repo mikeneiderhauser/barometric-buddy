@@ -11,6 +11,8 @@ namespace Net {
 void begin();
 void loop();
 bool staConnected();
+// Connected and DNS primed (see Net.cpp primeDns): tasks that open outgoing connections wait for this.
+bool ready();
 bool apActive();
 String ip();
 String hostname();

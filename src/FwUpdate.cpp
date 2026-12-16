@@ -5,6 +5,8 @@
 #include <Update.h>
 #include <WiFiClientSecure.h>
 
+#include <memory>
+
 #include "Config.h"
 #include "Net.h"
 #include "Notify.h"
@@ -25,7 +27,8 @@ constexpr const char* ASSET = "barobuddy-" FW_ENV ".bin";
 constexpr uint32_t FIRST_AFTER_MS = 90UL * 1000;         // after Wi-Fi: let "Started" and Geo go first
 constexpr uint32_t EVERY_MS = 24UL * 60 * 60 * 1000;     // daily
 constexpr uint32_t RETRY_MS = 60UL * 60 * 1000;          // after a failed check
-constexpr size_t MAX_BODY = 128 * 1024;                  // release JSON, notes included
+constexpr int MAX_BODY = 64 * 1024;                      // release JSON, notes included
+constexpr int TOO_MANY_REDIRECTS = -1000;               // Get::run, not an HTTPClient code
 
 SemaphoreHandle_t mtx = nullptr;
 String status = "not checked yet";
@@ -58,6 +61,48 @@ void secure(WiFiClientSecure& c) {
   c.setTimeout(15);  // seconds
 }
 
+// One HTTPS GET that follows redirects itself, with a new TLS client per hop: the Arduino core's
+// NetworkClientSecure loses the CA bundle after its first connection, so HTTPClient's own redirect
+// handling (which reconnects the same client) fails the handshake ("No CA Chain is set"). GitHub
+// redirects release downloads to its asset host, and a renamed repo's API URLs too.
+struct Get {
+  std::unique_ptr<WiFiClientSecure> client;  // declared first: destroyed after http
+  std::unique_ptr<HTTPClient> http;
+  ~Get() { close(); }
+  void close() {
+    if (http) http->end();
+    http.reset();
+    client.reset();
+  }
+  int run(String url, const char* accept) {
+    for (int hop = 0; hop < 5; hop++) {
+      close();
+      client.reset(new WiFiClientSecure());
+      secure(*client);
+      http.reset(new HTTPClient());
+      http->useHTTP10(true);  // no chunked encoding: the body length is known
+      http->setTimeout(15000);
+      http->setUserAgent("BarometricBuddy/" FW_VERSION);
+      http->setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+      const char* keep[] = {"Location"};
+      http->collectHeaders(keep, 1);
+      if (!http->begin(*client, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
+      if (accept) http->addHeader("Accept", accept);
+      int code = http->GET();
+      if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) return code;
+      String loc = http->header("Location");
+      if (!loc.startsWith("https://")) return code;  // GitHub sends absolute https URLs
+      url = loc;
+    }
+    return TOO_MANY_REDIRECTS;  // too many redirects
+  }
+};
+
+String codeText(int code) {
+  if (code == TOO_MANY_REDIRECTS) return "too many redirects";
+  return code < 0 ? String(HTTPClient::errorToString(code)) : "HTTP " + String(code);
+}
+
 bool chipMatches(const uint8_t* data, size_t len) {
 #ifdef CONFIG_IDF_FIRMWARE_CHIP_ID
   if (len < 14 || data[0] != 0xE9) return false;
@@ -73,16 +118,9 @@ void checkTask(void*) {
   String msg, tag, url, page;
   uint32_t size = 0;
   {
-    WiFiClientSecure client;
-    secure(client);
-    HTTPClient http;
-    http.useHTTP10(true);  // no chunked encoding, so the JSON can be parsed from the stream
-    http.setTimeout(15000);
-    http.setUserAgent("BarometricBuddy/" FW_VERSION);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);  // a renamed or moved repo answers 301
-    http.begin(client, API_URL);
-    http.addHeader("Accept", "application/vnd.github+json");
-    code = http.GET();
+    Get g;
+    code = g.run(API_URL, "application/vnd.github+json");
+    HTTPClient& http = *g.http;
     if (code == 200) {
       JsonDocument filter;
       filter["tag_name"] = true;
@@ -90,8 +128,14 @@ void checkTask(void*) {
       filter["assets"][0]["name"] = true;
       filter["assets"][0]["browser_download_url"] = true;
       filter["assets"][0]["size"] = true;
+      // Read the whole body first (the client honours Content-Length); parsing straight from the TLS
+      // stream ended early (IncompleteInput). A release's JSON is ~10 KB plus its notes.
+      int len = http.getSize();
+      String body = len > 0 && len <= MAX_BODY ? http.getString() : String();
       JsonDocument d;
-      DeserializationError e = deserializeJson(d, http.getStream(), DeserializationOption::Filter(filter));
+      DeserializationError e = body.length() ? deserializeJson(d, body, DeserializationOption::Filter(filter))
+                                             : DeserializationError(DeserializationError::IncompleteInput);
+      if (len > MAX_BODY) Serial.printf("[update] release info too large (%d bytes)\n", len);
       tag = d["tag_name"] | "";
       page = d["html_url"] | "";
       for (JsonObject a : d["assets"].as<JsonArray>()) {
@@ -102,7 +146,8 @@ void checkTask(void*) {
       }
       if (e || tag.isEmpty()) {
         code = -2;
-        msg = "could not read the release info";
+        msg = String("could not read the release info (") + (e ? e.c_str() : "no tag_name") + ")";
+        Serial.println("[update] " + msg);
       }
     }
     http.end();
@@ -133,8 +178,7 @@ void checkTask(void*) {
   } else if (code == 403 || code == 429) {
     msg = "GitHub rate limit, will retry";
   } else if (msg.isEmpty()) {
-    msg = code < 0 ? String("could not reach GitHub (") + HTTPClient::errorToString(code) + ")"
-                   : "GitHub answered HTTP " + String(code);
+    msg = code < 0 ? "could not reach GitHub (" + codeText(code) + ")" : "GitHub answered HTTP " + String(code);
   }
   Serial.printf("[upd] check: %s (running " FW_VERSION ")\n", msg.c_str());
   setStatus(msg);
@@ -153,17 +197,12 @@ void installTask(void*) {
   String err;
   Serial.printf("[upd] installing %s\n", url.c_str());
   {
-    WiFiClientSecure client;
-    secure(client);
-    HTTPClient http;
-    http.setTimeout(15000);
-    http.setUserAgent("BarometricBuddy/" FW_VERSION);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);  // github.com -> the asset host
-    http.begin(client, url);
-    int code = http.GET();
+    Get g;
+    int code = g.run(url, nullptr);  // github.com redirects to the asset host
+    HTTPClient& http = *g.http;
     int total = http.getSize();
     if (code != 200) {
-      err = code < 0 ? String(HTTPClient::errorToString(code)) : "HTTP " + String(code);
+      err = codeText(code);
     } else if (total <= 0) {
       err = "unknown size";
     } else if (!Update.begin(total, U_FLASH)) {
@@ -270,7 +309,7 @@ void loop() {
     notifyIfNew();
   }
   if (running) return;
-  if (!Net::staConnected()) {
+  if (!Net::ready()) {
     wifiUpMs = 0;
     return;
   }

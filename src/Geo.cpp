@@ -201,7 +201,7 @@ void requestLookup() { requested = true; }
 
 void loop() {
   if (running) return;
-  if (!cfg.geo || !Net::staConnected()) {
+  if (!cfg.geo || !Net::ready()) {
     wifiUpMs = 0;
     scanAsked = false;
     return;

@@ -6,6 +6,7 @@
 
 #include "AlertEngine.h"
 #include "Config.h"
+#include "Net.h"
 #include "Shared.h"
 
 namespace {
@@ -208,7 +209,7 @@ void loop() {
     while (xQueueReceive(evq, &drop, 0) == pdTRUE) {}
     return;
   }
-  if (WiFi.status() != WL_CONNECTED) {
+  if (!Net::ready()) {
     isConnected = false;
     return;
   }

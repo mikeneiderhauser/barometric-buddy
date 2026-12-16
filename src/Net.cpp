@@ -4,11 +4,13 @@
 #include <ESPmDNS.h>
 #include <mdns.h>
 #include <WiFi.h>
+#include <esp_sntp.h>
 
 #include "Config.h"
 #include "Shared.h"
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 namespace {
@@ -148,6 +150,9 @@ String hostname() { return host; }
 bool apActive() { return apOn; }
 bool staConnected() { return WiFi.status() == WL_CONNECTED; }
 
+std::atomic<bool> netReady{false};
+bool ready() { return netReady && staConnected(); }
+
 String ip() {
   if (staConnected()) return WiFi.localIP().toString();
   if (apOn) return AP_IP.toString();
@@ -157,12 +162,31 @@ String ip() {
 // configTzTime keeps the server name pointers, so the strings must stay alive (static).
 String ntpPrimary;
 
+// Works around an Arduino core bug. NetworkManager::hostByName calls dns_clear_cache() without the lwIP
+// core lock on the first lookup after the IP state changes. That fires the callbacks of DNS lookups still
+// in flight; SNTP's callback then queries its next server from the wrong task, and lwIP's thread-safety
+// check aborts ("Required to lock TCPIP core functionality"). It crashed a unit right after an update.
+// So SNTP only runs while connected, and on connecting the main loop makes that first lookup itself,
+// with SNTP stopped, before any task resolves a name (they wait for Net::ready()).
+void primeDns() {
+  esp_sntp_stop();
+  IPAddress ip;
+  WiFi.hostByName(ntpPrimary.length() ? ntpPrimary.c_str() : "pool.ntp.org", ip);
+  netReady = true;
+  applyTimezone();  // starts SNTP
+}
+
 void applyTimezone() {
   String tz;
   {
     Lock l(cfgMutex);
     tz = cfg.tz;
     ntpPrimary = cfg.ntpServer;
+  }
+  if (!netReady) {  // SNTP starts once the network is primed (primeDns); until then only the zone
+    setenv("TZ", tz.c_str(), 1);
+    tzset();
+    return;
   }
   configTzTime(tz.c_str(), ntpPrimary.c_str(), "time.google.com", "time.nist.gov");
   Serial.printf("[net] NTP %s (fallbacks time.google.com, time.nist.gov), TZ %s\n", ntpPrimary.c_str(),
@@ -247,6 +271,7 @@ void loop() {
       WiFi.setAutoReconnect(true);
       Serial.printf("[net] connected, IP %s, RSSI %d\n", WiFi.localIP().toString().c_str(),
                     WiFi.RSSI());
+      primeDns();
       if (!mdnsOn && MDNS.begin(host.c_str())) {
         MDNS.addService("http", "tcp", 80);
         MDNS.addService("barobuddy", "tcp", 80);  // lets other tools find Barometric Buddies
@@ -261,6 +286,10 @@ void loop() {
     return;
   }
 
+  if (netReady) {
+    netReady = false;
+    esp_sntp_stop();  // restarted by primeDns on the next connect
+  }
   connectedSince = 0;
   if (!disconnectedSince) disconnectedSince = millis();
 
