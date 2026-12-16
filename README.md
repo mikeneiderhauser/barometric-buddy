@@ -326,7 +326,7 @@ python tools/device_test.py 192.168.1.50 --sim           # + a rule simulation (
 python tools/device_test.py 192.168.1.50 --auth <pass>   # + admin password and the login lockout
 ```
 
-The default run changes nothing on the device.
+The default run changes nothing on the device. Set `BAROBUDDY_HOST` to leave out the address.
 
 ## Other boards
 

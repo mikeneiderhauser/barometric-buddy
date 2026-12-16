@@ -4,64 +4,50 @@
 ESP32-S3 barometric pressure monitor. It computes the pressure rate of change on the device,
 alerts through configurable rules (ntfy, Home Assistant over MQTT, Discord, generic webhook), serves a
 web dashboard and settings UI, and keeps history on internal flash. It replaces a Home Assistant
-automation that alerted on fast pressure changes at a friend's house. Several units will be built and
-deployed at other people's houses, so remote recovery (setup portal, OTA updates) matters.
+automation. Units get deployed at other people's houses, so remote recovery (setup portal, OTA updates,
+update check) matters.
 
 README.md is the user-facing documentation: wiring, setup, HA, rule format, API. Keep it in sync.
 
-## Status (handoff from claude.ai chat, 2026-12-16)
+Personal and machine-specific notes (the maintainer's board, serial port, dev-machine quirks,
+preferences) live in **CLAUDE.local.md**, which is git-ignored and loaded alongside this file. Keep
+this file free of personal details: no addresses, MACs, IPs, names of people or places.
 
-- Compiles cleanly (`-Wall -Wextra`, no warnings in `src/`). **First local build 2026-12-16** (S3 env)
-  with status LED, CSV export and ntfy system messages: 1.387 MB flash (44% of the 3 MB slot), 16% RAM, against the registry versions
-  (AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1, ArduinoJson 7.4.3, PubSubClient 2.8, BME280 lib 2.3.0) with
-  no API changes needed. `esp32dev` compiles at 96.8% of its 1.5 MB slot (~49 KB free, with the update check),
-  so new features hit that limit first.
-- **Flashed and booting on Mike's S3 (2026-12-16):** PSRAM ring, BME280 @0x76, LED driver, setup AP and
-  Wi-Fi scan confirmed over serial. Not yet tested: joining Wi-Fi, NTP, history/rate, rules, each notifier,
-  LED patterns (RGB solder bridge still open), CSV export, OTA.
-- Target board: ESP32-S3 **N16R8** (16 MB flash, 8 MB octal PSRAM). **Confirmed 2026-12-16** on Mike's
-  test board with esptool: ESP32-S3 (QFN56) rev v0.2, embedded 8 MB PSRAM, 16 MB quad flash (Boya),
-  CH343 USB-serial on COM6, MAC xx:xx:xx:59:15:cc, so device id `5915cc` (AP `BarometricBuddy-5915cc`, host `barobuddy-5915cc.local`).
-  An N8R2 would boot-loop with the OPI PSRAM setting (README "Other boards" has the changes).
-- Test board: ESP32-S3 with a **BME280** on I2C GPIO 8/9 (the same sensor as the old ESPHome unit,
-  address 0x76). Also on hand: AHT20 + BMP280 combo board. BMP280-only is supported too.
+## Status (2026-12-16)
+
+- Compiles cleanly (`-Wall -Wextra`, no warnings in `src/`) against the registry versions (AsyncTCP 3.6.1,
+  ESPAsyncWebServer 3.12.1, ArduinoJson 7.4.3, PubSubClient 2.8, BME280 lib 2.3.0). S3: ~49% of the 3 MB
+  app slot. `esp32dev`: 96.8% of its 1.5 MB slot (~49 KB free), so new features hit that limit first.
+- Running on an ESP32-S3 N16R8 test board with a BME280. An N8R2 would boot-loop with the OPI PSRAM
+  setting (README "Other boards" has the changes).
 
 ## Tests
 
 - `test/test_rules`: Unity tests for `src/RuleLogic.h` (fake clock). `test/test_calc`: `src/Calc.h`
   (sea level, `RateFit` least squares used by `History::computeRate`, tendency words used by the daily
   summary). Keep that logic in those plain-C++ headers and add a test for each behaviour change.
-- On the board: `pio test -e esp32s3-n16r8 --upload-port COM6 --test-port COM6` (uploads a test image;
-  re-flash the firmware afterwards). 30 tests passed 2026-12-16.
-- `tools/device_test.py <ip> [--sim] [--auth PASS]`: HTTP checks against a running unit. Default is
+- `test/test_version`: `src/Version.h` (update check version comparison).
+- On the board: `pio test -e esp32s3-n16r8 --upload-port <port> --test-port <port>` (uploads a test image;
+  re-flash the firmware afterwards).
+- `tools/device_test.py [host] [--sim] [--auth PASS]` (host defaults to `$BAROBUDDY_HOST`): HTTP checks against a running unit. Default is
   read-only plus guard checks (foreign Host, missing X-PM, bad /api/sim input). Run it after flashing.
-- `pio test -e native` needs gcc; Mike's machine has none (installing MinGW would allow it). CI should run
-  the native env.
+- `pio test -e native` needs gcc (MinGW on Windows); CI runs it.
 
 ## Hardware
 
-- I2C: S3 SDA = GPIO 8, SCL = GPIO 9; classic ESP32 SDA = 21, SCL = 22. Sensor on 3V3 (Mike powers the
-  S3 test board's BME280 from 3V3). Pins come from build flags, defaults in `src/Shared.h`.
+- I2C: S3 SDA = GPIO 8, SCL = GPIO 9; classic ESP32 SDA = 21, SCL = 22. Sensor on 3V3. Pins come from build flags, defaults in `src/Shared.h`.
 - S3: avoid GPIO 35–37 (octal PSRAM), 0/3/45/46 (strapping), 19/20 (native USB).
 - Classic ESP32: avoid GPIO 6–11 (flash), 0/2/5/12/15 (strapping), 34–39 (input only).
-- Status LED: S3 WS2812 on GPIO 48 (Mike's board needs the "RGB" solder bridge closed; open as of
-  2026-12-16), classic ESP32 plain LED on GPIO 2. `Led::pinAllowed` lists the pins the UI may pick.
+- Status LED: S3 WS2812 on GPIO 48 (some boards need an "RGB" solder bridge closed), classic ESP32 plain LED on GPIO 2. `Led::pinAllowed` lists the pins the UI may pick.
 - GPIO 0 (BOOT) held 6 s while running = factory reset.
 - Serial logs: UART ("COM") USB port at 115200 (`ARDUINO_USB_CDC_ON_BOOT=0`).
 
-## Build / flash (Windows dev machine)
+## Build / flash
 
 - **Framework decision (2026-12-16): stay on Arduino** (3.x on IDF 5.x). Use IDF APIs directly where they're
   better (esp-mqtt, cert bundle, NVS). Only consider `framework = arduino, espidf` for a concrete need such as
   OTA rollback or the classic ESP32 not fitting 1.5 MB.
-- **Set `PLATFORMIO_OFFLINE=1` for builds.** Mike's penv has a stale `platformio 6.2.0` dist-info next to the
-  `pioarduino-core 6.1.19` the platform wants; the platform's penv check then reinstalls the fork from GitHub
-  on every build, which fails when GitHub is unreachable (Claude's sandbox) and slows every build.
-  Don't uninstall the stale entry (it shares files with the fork).
-- When redirecting pio/esptool output to a file, set `PYTHONIOENCODING=utf-8` or esptool's progress bar
-  crashes the output thread (cp1252) and the upload hangs.
-- Board is on COM6 (CH343). To read the boot log without an interactive monitor: open the port at 115200,
-  pulse RTS (EN) with DTR low, read for ~25 s.
+- Machine-specific build settings (environment variables, serial port) are in CLAUDE.local.md.
 
 ```
 pio run                      # build
@@ -75,18 +61,17 @@ Targets (`platformio.ini`; shared settings in `[env]` / `[common]`):
 - `esp32s3-n16r8`: main target, the only one in `default_envs`.
 - Board settings live in `[s3]` / `[classic]` (envs use `extends`).
 - `esp32dev`: classic ESP32 devkit (the old ESPHome unit's board), 4 MB flash, no PSRAM, I2C on GPIO 21/22,
-  `partitions_4mb.csv`. **Don't build it unless Mike asks, or as part of pushing to GitHub** (CI should build
-  both envs then). Compiles (2026-12-16) at 96.8% of the 1.5 MB app slot; never flashed to a board.
+  `partitions_4mb.csv`. CI builds it on every push. 96.8% of the 1.5 MB app slot; never flashed to a board.
 - Per-board build flags: `I2C_SDA_PIN`, `I2C_SCL_PIN`, `BOARD_MODEL` (HA device model), `FW_ENV`
   (shown in the UI). OTA rejects an image whose header chip id doesn't match the running chip.
 
-Build scripts follow Mike's net2rf-led repo (github.com/mikeneiderhauser/net2rf-led). Look there for
+Build scripts follow the maintainer's net2rf-led repo (github.com/mikeneiderhauser/net2rf-led). Look there for
 conventions and reference implementations:
 - `tools/version.py`: `FW_VERSION` from `git describe` (`0.0.0-dev` without commits)
 - `tools/embed_ui.py`: gzips `web/index.html` and `docs/openapi.yaml` into `src/web_ui.h`. **Edit `web/index.html`, never `web_ui.h`.**
 - `tools/merge_factory.py`: builds `firmware.factory.bin`
 - Platform is pinned to pioarduino `55.03.38-1`, same as net2rf-led.
-- **No default notification topics in any build** (Mike's decision 2026-12-16: a shared topic is
+- **No default notification topics in any build** (decision 2026-12-16: a shared topic is
   dangerous and messages carry IP info). ntfy starts disabled with empty topic and system topic; units
   are configured in the UI or via `POST /api/config`. The `DEFAULT_NTFY_TOPIC` / `DEFAULT_NTFY_SYS_TOPIC`
   build flags and the `-clean` envs were removed. Don't reintroduce pre-filled topics.
@@ -153,7 +138,7 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
 - Times are UTC epoch. Before NTP syncs, `main.cpp` keeps 1-minute records against uptime (`preSync`,
   24 h cap, 6 h without PSRAM) and backfills them with real times at sync; rate and alerts start then.
 - Setup AP is WPA2: `cfg.apPass` (key `apPass`, secret-style), default `DEFAULT_AP_PASS` ("barobuddy",
-  override in `platformio_local.ini`). Admin password stays optional (Mike's decision 2026-12-16).
+  override in `platformio_local.ini`). Admin password stays optional (decision 2026-12-16).
 - `cfg.flushMin` (1–60, default 5): history RAM → flash interval. `cfg.tempF`: Fahrenheit first (both
   units always shown). `cfg.geo` / `cfg.altAuto`: location lookup and altitude-from-location.
 - Main loop is on the task watchdog (30 s, `enableLoopWDT`); MQTT reconnect backs off 15 s → 5 min.
@@ -162,15 +147,14 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
 
 ## Open items / ideas (not started)
 
-1. **Hardware bring-up and test** (above). Check `formatLocalTime`/TZ, the captive portal on iOS and
+1. **Hardware test** (what's been tested is in CLAUDE.local.md). Check `formatLocalTime`/TZ, the captive portal on iOS and
    Android, OTA, and the ntfy TLS (`setInsecure`) path.
 2. **Multiple units on one LAN**: peers list done (2026-12-16, `Peers.*`). Still optional: dedupe
    alerts (lowest online device id sends a combined alert, others suppress while it's alive), like
    net2rf-led's lowest-id election.
 3. GitHub: remote `origin` = github.com/mikeneiderhauser/barometirc-buddy (repo name as created, with the
-   typo). `.github/workflows/build.yml`: native unit tests, both envs, release with
-   `barobuddy-<env>.bin` / `.factory.bin` on `v*` tags. Not run yet as of 2026-12-16 (native test env
-   untested anywhere).
+   typo; `UPDATE_REPO` in `src/Shared.h` must match). `.github/workflows/build.yml`: native unit tests, both
+   envs, release with `barobuddy-<env>.bin` / `.factory.bin` on `v*` tags.
 4. Web flasher page (like net2rf-led `flasher/`, ESP Web Tools manifest) for flashing units from a browser.
 5. **Firmware update check**: done 2026-12-16 (`FwUpdate.*`, `Version.h`, `test/test_version`). Daily
    (`cfg.updCheck`, key `updChk`) GET `api.github.com/repos/UPDATE_REPO/releases/latest`; newer tag →
@@ -182,8 +166,3 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
    (API docs and login lockout done 2026-12-16.) Also from the idea list, not chosen yet: OTA rollback,
    heartbeat/"still alive" message, notification quiet hours.
 7. Optional: Pushover destination, CA-bundle TLS verification.
-
-## Notes on Mike's preferences
-- Cheap BOM for a handful of units, mounted in 3D-printed enclosures.
-- Wants Home Assistant integration kept, but the device must work without HA.
-- Prefers features as configurable options in the web UI over separate firmware builds.

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Checks a running Barometric Buddy over HTTP. Standard library only.
 
-    python tools/device_test.py 192.168.1.50            # read-only checks + request guards
-    python tools/device_test.py <ip> --sim                # + rule simulation (sends [SIM] notifications)
-    python tools/device_test.py <ip> --auth <password>    # + admin password and login lockout (30 s wait)
+    python tools/device_test.py <host>                    # read-only checks + request guards
+    python tools/device_test.py <host> --sim              # + rule simulation (sends [SIM] notifications)
+    python tools/device_test.py <host> --auth <password>  # + admin password and login lockout (30 s wait)
+
+<host> is the device's IP address or barobuddy-<id>.local. Leave it out to use the BAROBUDDY_HOST
+environment variable instead.
 
 The default run changes nothing on the device: it reads the public endpoints and checks that requests
 the device must refuse (foreign Host header, POST without X-PM, bad simulation input) are refused.
 """
 import argparse
 import base64
+import os
 import http.client
 import json
 import sys
@@ -208,10 +212,13 @@ def auth(d):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("host", help="device IP or barobuddy-<id>.local")
+    ap.add_argument("host", nargs="?", default=os.environ.get("BAROBUDDY_HOST"),
+                    help="device IP or barobuddy-<id>.local (default: $BAROBUDDY_HOST)")
     ap.add_argument("--sim", action="store_true", help="run the rule simulation test (sends notifications)")
     ap.add_argument("--auth", metavar="PASSWORD", help="admin password: also test auth and the lockout")
     a = ap.parse_args()
+    if not a.host:
+        ap.error("give the device address, or set BAROBUDDY_HOST")
     d = Device(a.host, a.auth)
     try:
         s = read_only(d)

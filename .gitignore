@@ -2,3 +2,4 @@
 .vscode/
 lib/
 platformio_local*.ini
+CLAUDE.local.md
