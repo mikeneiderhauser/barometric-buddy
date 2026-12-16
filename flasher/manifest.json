@@ -1,0 +1,15 @@
+{
+  "name": "Barometric Buddy",
+  "version": "__VERSION__",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [{ "path": "barobuddy-esp32s3-n16r8.factory.bin", "offset": 0 }]
+    },
+    {
+      "chipFamily": "ESP32",
+      "parts": [{ "path": "barobuddy-esp32dev.factory.bin", "offset": 0 }]
+    }
+  ]
+}

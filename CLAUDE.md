@@ -160,7 +160,11 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
    with plain git (`git init --object-format=sha256` + fetch). Older git clients and some tools can't
    clone it. `.github/workflows/build.yml`: native unit tests, both
    envs, release with `barobuddy-<env>.bin` / `.factory.bin` on `v*` tags.
-4. Web flasher page (like net2rf-led `flasher/`, ESP Web Tools manifest) for flashing units from a browser.
+4. **Web flasher**: done 2026-12-16. `flasher/index.html` + `manifest.json` (ESP Web Tools; ESP32-S3 →
+   `barobuddy-esp32s3-n16r8.factory.bin`, ESP32 → `barobuddy-esp32dev.factory.bin`), deployed to GitHub
+   Pages by the `pages` job on `v*` tags (needs Settings → Pages → Source: GitHub Actions). Release builds
+   set `FW_VERSION` to the tag. Actions are on the Node 24 majors (setup-python@v7, cache@v6,
+   upload-artifact@v7, download-artifact@v8, softprops@v3, pages v5).
 5. **Firmware update check**: done 2026-12-16 (`FwUpdate.*`, `Version.h`, `test/test_version`). Daily
    (`cfg.updCheck`, key `updChk`) GET `api.github.com/repos/UPDATE_REPO/releases/latest`; newer tag →
    one ntfy/HA system message per release (NVS `pm/updSeen`) + dashboard banner; Install button →

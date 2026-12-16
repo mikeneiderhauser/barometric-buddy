@@ -57,7 +57,11 @@ The tooling follows net2rf-led: `tools/version.py` (version from `git describe`)
 
 **Releases:** GitHub Actions (`.github/workflows/build.yml`) runs the unit tests and builds both boards on
 every push. Pushing a tag such as `v0.2.0` also creates a GitHub release with `barobuddy-<env>.bin` (web
-update) and `barobuddy-<env>.factory.bin` (first USB flash) for each board; units pick it up in their next update check.
+update) and `barobuddy-<env>.factory.bin` (first USB flash) for each board; units pick it up in their next update check. The same run publishes the
+**browser flasher** (`flasher/`, [ESP Web Tools](https://esphome.github.io/esp-web-tools/)) with that
+release's firmware to GitHub Pages: <https://mikeneiderhauser.github.io/barometirc-buddy/>. Open it in
+Chrome or Edge, plug in a board and click Install; it picks the S3 or classic ESP32 image by chip. One-time
+setup: repository Settings → Pages → Source: **GitHub Actions**.
 
 
 ### Notifications start off

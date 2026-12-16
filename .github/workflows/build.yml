@@ -1,4 +1,5 @@
-# Unit tests, firmware for both boards, and a GitHub release with the binaries for v* tags.
+# Unit tests and firmware for both boards on every push / PR. On a version tag (v1.2.3): a GitHub release
+# with the binaries, and the browser flasher (flasher/) with that firmware deployed to GitHub Pages.
 name: build
 
 on:
@@ -27,10 +28,10 @@ jobs:
           git -c http.extraheader="$AUTH" fetch -q --tags origin '+refs/heads/*:refs/remotes/origin/*' "${{ github.sha }}"
           git checkout -q --detach "${{ github.sha }}"
           git log --oneline -1
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: pio-native-${{ hashFiles('platformio.ini') }}
@@ -57,10 +58,17 @@ jobs:
           git -c http.extraheader="$AUTH" fetch -q --tags origin '+refs/heads/*:refs/remotes/origin/*' "${{ github.sha }}"
           git checkout -q --detach "${{ github.sha }}"
           git log --oneline -1
-      - uses: actions/setup-python@v5
+      - name: Version
+        run: |
+          # A release build is exactly the tag's version (tools/version.py reads FW_VERSION), so the
+          # devices' update check compares like with like.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="$(git describe --tags --always)"; v="${v#v}"; fi
+          echo "FW_VERSION=$v" >> "$GITHUB_ENV"
+          echo "Version: $v"
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: pio-${{ matrix.env }}-${{ hashFiles('platformio.ini') }}
@@ -73,7 +81,7 @@ jobs:
           cp .pio/build/${{ matrix.env }}/firmware.bin dist/barobuddy-${{ matrix.env }}.bin
           cp .pio/build/${{ matrix.env }}/firmware.factory.bin dist/barobuddy-${{ matrix.env }}.factory.bin
           ls -l dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: firmware-${{ matrix.env }}
           path: dist/*
@@ -86,11 +94,68 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - name: Release notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          pages="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+          {
+            echo "## Install"
+            echo
+            echo "**New unit:** use the [browser flasher]($pages) (Chrome or Edge), or"
+            echo "\`python -m esptool write-flash 0x0 barobuddy-<board>.factory.bin\`."
+            echo
+            echo "**Update:** units check for new releases daily and offer them under *System → Firmware update*."
+            echo "To upload by hand, use \`barobuddy-esp32s3-n16r8.bin\` (ESP32-S3 N16R8) or \`barobuddy-esp32dev.bin\`"
+            echo "(classic ESP32), not the \`.factory.bin\`."
+          } > release-notes.md
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
+          body_path: release-notes.md
           generate_release_notes: true
+
+  pages:
+    # The browser flasher with this release's factory images. Needs a public repo (or a paid plan) and
+    # Settings → Pages → Source: GitHub Actions.
+    name: Flasher page
+    if: startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private
+    needs: [test, firmware]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$AUTH" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q --detach "${{ github.sha }}"
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Assemble site
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          mkdir -p site
+          cp dist/*.factory.bin site/
+          sed "s/__VERSION__/${v}/" flasher/manifest.json > site/manifest.json
+          sed "s|__RELEASES_URL__|https://github.com/${GITHUB_REPOSITORY}/releases/latest|" flasher/index.html > site/index.html
+          ls -l site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
