@@ -1,0 +1,315 @@
+#include "History.h"
+
+#include <LittleFS.h>
+
+#include <algorithm>
+#include <vector>
+
+#include "Shared.h"
+
+namespace {
+constexpr size_t RING_CAP = 2880;  // 48 h of 1-minute records (~46 KB, in PSRAM)
+constexpr const char* DIR = "/h";
+
+HistRec* ring = nullptr;
+size_t head = 0;     // next write slot
+size_t cnt = 0;      // records in ring
+size_t pending = 0;  // newest records not yet written to flash
+SemaphoreHandle_t dataMutex = nullptr;
+
+inline const HistRec& at(size_t i) { return ring[(head + RING_CAP - cnt + i) % RING_CAP]; }
+
+void push(const HistRec& r) {
+  ring[head] = r;
+  head = (head + 1) % RING_CAP;
+  if (cnt < RING_CAP) cnt++;
+}
+
+String dayPath(uint32_t day) { return String(DIR) + "/" + String(day) + ".bin"; }
+
+// Read one day file, calling fn for each record. Locks fs per chunk.
+template <typename Fn>
+void readDay(uint32_t day, Fn fn) {
+  HistRec buf[64];
+  size_t offset = 0;
+  for (;;) {
+    size_t got = 0;
+    {
+      Lock l(fsMutex);
+      File f = LittleFS.open(dayPath(day), "r");
+      if (!f) return;
+      if (!f.seek(offset)) {
+        f.close();
+        return;
+      }
+      got = f.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf)) / sizeof(HistRec);
+      f.close();
+    }
+    if (got == 0) return;
+    for (size_t i = 0; i < got; i++) fn(buf[i]);
+    offset += got * sizeof(HistRec);
+    if (got < 64) return;
+  }
+}
+}  // namespace
+
+namespace History {
+
+void begin() {
+  dataMutex = xSemaphoreCreateMutex();
+  size_t bytes = RING_CAP * sizeof(HistRec);
+  ring = static_cast<HistRec*>(psramFound() ? ps_malloc(bytes) : malloc(bytes));
+  if (!ring) Serial.println("[hist] ERROR: ring allocation failed");
+  Lock l(fsMutex);
+  if (!LittleFS.exists(DIR)) LittleFS.mkdir(DIR);
+}
+
+void loadRecent(uint32_t now) {
+  if (!ring) return;
+  uint32_t from = now - RING_CAP * 60;
+  uint32_t lastT = 0;
+  size_t loaded = 0;
+  for (uint32_t day = from / 86400; day <= now / 86400; day++) {
+    readDay(day, [&](const HistRec& r) {
+      if (r.t < from || r.t > now + 120 || r.t <= lastT) return;  // keep strictly increasing
+      lastT = r.t;
+      Lock l(dataMutex);
+      push(r);
+      loaded++;
+    });
+  }
+  Serial.printf("[hist] loaded %u records from flash\n", (unsigned)loaded);
+}
+
+void add(const HistRec& r) {
+  if (!ring) return;
+  Lock l(dataMutex);
+  if (cnt && r.t <= at(cnt - 1).t) return;  // ignore out-of-order (clock jumps)
+  push(r);
+  if (pending < cnt) pending++;
+}
+
+bool flush() {
+  if (!ring) return false;
+  std::vector<HistRec> out;
+  {
+    Lock l(dataMutex);
+    size_t n = pending < cnt ? pending : cnt;
+    out.reserve(n);
+    for (size_t i = cnt - n; i < cnt; i++) out.push_back(at(i));
+  }
+  if (out.empty()) return true;
+
+  bool ok = true;
+  {
+    Lock l(fsMutex);
+    size_t i = 0;
+    while (i < out.size()) {
+      uint32_t day = out[i].t / 86400;
+      size_t j = i;
+      while (j < out.size() && out[j].t / 86400 == day) j++;
+      File f = LittleFS.open(dayPath(day), "a");
+      if (!f) {
+        ok = false;
+        break;
+      }
+      size_t bytes = (j - i) * sizeof(HistRec);
+      if (f.write(reinterpret_cast<const uint8_t*>(&out[i]), bytes) != bytes) ok = false;
+      f.close();
+      if (!ok) break;
+      i = j;
+    }
+  }
+  if (ok) {
+    Lock l(dataMutex);
+    pending = pending >= out.size() ? pending - out.size() : 0;
+  } else {
+    Serial.println("[hist] flush failed");
+  }
+  return ok;
+}
+
+void prune(uint32_t now, uint16_t retentionDays) {
+  uint32_t today = now / 86400;
+  uint32_t cutoff = today > retentionDays ? today - retentionDays : 0;
+  std::vector<uint32_t> days;
+  {
+    Lock l(fsMutex);
+    File dir = LittleFS.open(DIR);
+    if (!dir || !dir.isDirectory()) return;
+    File f = dir.openNextFile();
+    while (f) {
+      String name = f.name();
+      int slash = name.lastIndexOf('/');
+      if (slash >= 0) name = name.substring(slash + 1);
+      if (name.endsWith(".bin")) days.push_back(name.toInt());
+      f.close();
+      f = dir.openNextFile();
+    }
+    dir.close();
+  }
+  std::sort(days.begin(), days.end());
+
+  size_t removed = 0;
+  for (size_t i = 0; i < days.size(); i++) {
+    bool old = days[i] < cutoff;
+    bool full = false;
+    {
+      Lock l(fsMutex);
+      full = LittleFS.totalBytes() && LittleFS.usedBytes() > LittleFS.totalBytes() * 9 / 10;
+      // never delete today's or yesterday's file for space
+      if (old || (full && days[i] + 1 < today)) {
+        LittleFS.remove(dayPath(days[i]));
+        removed++;
+        continue;
+      }
+    }
+    if (!old && !full) break;  // sorted: nothing older remains
+  }
+  if (removed) Serial.printf("[hist] pruned %u day files\n", (unsigned)removed);
+}
+
+bool computeRate(uint32_t now, uint16_t windowMin, float& rate) {
+  Lock l(dataMutex);
+  if (cnt < 5) return false;
+  uint32_t cutoff = now - (uint32_t)windowMin * 60;
+  const HistRec& newest = at(cnt - 1);
+  if (now - newest.t > 5 * 60) return false;  // stale
+
+  double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  uint32_t oldestT = newest.t;
+  for (size_t i = cnt; i-- > 0;) {
+    const HistRec& r = at(i);
+    if (r.t < cutoff) break;
+    double x = ((double)r.t - (double)now) / 3600.0;  // hours, relative to now
+    double y = r.p;
+    n += 1;
+    sx += x;
+    sy += y;
+    sxx += x * x;
+    sxy += x * y;
+    oldestT = r.t;
+  }
+  // Need at least 80% of the window covered and a handful of points
+  if (n < 5 || (newest.t - oldestT) < (uint32_t)windowMin * 60 * 8 / 10) return false;
+  double denom = n * sxx - sx * sx;
+  if (denom <= 0) return false;
+  rate = (float)((n * sxy - sx * sy) / denom);  // mbar per hour
+  return true;
+}
+
+bool last(HistRec& out) {
+  Lock l(dataMutex);
+  if (!cnt) return false;
+  out = at(cnt - 1);
+  return true;
+}
+
+size_t ramCount() {
+  Lock l(dataMutex);
+  return cnt;
+}
+
+size_t pendingCount() {
+  Lock l(dataMutex);
+  return pending;
+}
+
+void writeJson(Print& out, uint32_t fromT, uint32_t toT, size_t maxPoints) {
+  struct Bucket {
+    double p = 0, t = 0, h = 0;
+    uint16_t np = 0, nt = 0, nh = 0;
+  };
+  if (toT <= fromT || maxPoints == 0) {
+    out.print("{\"t\":[],\"p\":[],\"tc\":[],\"rh\":[]}");
+    return;
+  }
+  std::vector<Bucket> b(maxPoints);
+  uint32_t span = toT - fromT;
+
+  auto addRec = [&](const HistRec& r) {
+    if (r.t < fromT || r.t > toT) return;
+    size_t idx = (size_t)((uint64_t)(r.t - fromT) * maxPoints / ((uint64_t)span + 1));
+    Bucket& k = b[idx];
+    if (!isnan(r.p)) { k.p += r.p; k.np++; }
+    if (!isnan(r.tc)) { k.t += r.tc; k.nt++; }
+    if (!isnan(r.rh)) { k.h += r.rh; k.nh++; }
+  };
+
+  uint32_t ringOldest = UINT32_MAX;
+  {
+    Lock l(dataMutex);
+    if (cnt) ringOldest = at(0).t;
+  }
+  // Older data comes from flash
+  if (fromT < ringOldest) {
+    uint32_t endT = ringOldest == UINT32_MAX ? toT : (ringOldest - 1 < toT ? ringOldest - 1 : toT);
+    for (uint32_t day = fromT / 86400; day <= endT / 86400; day++) {
+      readDay(day, [&](const HistRec& r) {
+        if (r.t < ringOldest) addRec(r);
+      });
+      vTaskDelay(1);
+    }
+  }
+  {
+    Lock l(dataMutex);
+    for (size_t i = 0; i < cnt; i++) addRec(at(i));
+  }
+
+  auto emit = [&](const char* key, int which, int decimals) {
+    out.print('"');
+    out.print(key);
+    out.print("\":[");
+    bool first = true;
+    for (size_t i = 0; i < maxPoints; i++) {
+      const Bucket& k = b[i];
+      if (k.np == 0 && k.nt == 0 && k.nh == 0) continue;
+      if (!first) out.print(',');
+      first = false;
+      if (which == 0) {
+        out.print((uint32_t)(fromT + ((uint64_t)span * (2 * i + 1)) / (2 * maxPoints)));
+      } else {
+        double sum = which == 1 ? k.p : which == 2 ? k.t : k.h;
+        uint16_t n = which == 1 ? k.np : which == 2 ? k.nt : k.nh;
+        if (n) out.print(sum / n, decimals);
+        else out.print("null");
+      }
+    }
+    out.print(']');
+  };
+
+  out.print('{');
+  emit("t", 0, 0);
+  out.print(',');
+  emit("p", 1, 2);
+  out.print(',');
+  emit("tc", 2, 1);
+  out.print(',');
+  emit("rh", 3, 1);
+  out.print('}');
+}
+
+void clearAll() {
+  {
+    Lock l(dataMutex);
+    head = cnt = pending = 0;
+  }
+  std::vector<String> paths;
+  Lock l(fsMutex);
+  File dir = LittleFS.open(DIR);
+  if (dir && dir.isDirectory()) {
+    File f = dir.openNextFile();
+    while (f) {
+      String name = f.name();
+      int slash = name.lastIndexOf('/');
+      if (slash >= 0) name = name.substring(slash + 1);
+      paths.push_back(String(DIR) + "/" + name);
+      f.close();
+      f = dir.openNextFile();
+    }
+    dir.close();
+  }
+  for (auto& p : paths) LittleFS.remove(p);
+}
+
+}  // namespace History

@@ -1,0 +1,210 @@
+#include "Notify.h"
+
+#include <ArduinoJson.h>
+#include <HTTPClient.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+
+#include <memory>
+
+#include "Config.h"
+#include "MqttHA.h"
+#include "Shared.h"
+
+namespace {
+QueueHandle_t queue = nullptr;
+SemaphoreHandle_t statusMutex = nullptr;
+String statusText = "No notifications sent yet";
+
+String signedRate(float r) { return (r >= 0 ? "+" : "") + String(r, 2); }
+
+int postJson(const String& url, const String& body, const String& bearer) {
+  // client must outlive http (declared first => destroyed last)
+  std::unique_ptr<WiFiClient> client;
+  if (url.startsWith("https://")) {
+    auto* s = new WiFiClientSecure();
+    // No CA pinning: keeps the build simple and survives certificate rotation.
+    s->setInsecure();
+    client.reset(s);
+  } else {
+    client.reset(new WiFiClient());
+  }
+  HTTPClient http;
+  if (!http.begin(*client, url)) return -1;
+  http.setTimeout(10000);
+  http.addHeader("Content-Type", "application/json");
+  if (bearer.length()) http.addHeader("Authorization", "Bearer " + bearer);
+  int code = http.POST(body);
+  http.end();
+  return code;
+}
+
+int postWithRetry(const String& url, const String& body, const String& bearer) {
+  int code = -1;
+  for (int attempt = 0; attempt < 3; attempt++) {
+    code = postJson(url, body, bearer);
+    if (code >= 200 && code < 300) return code;
+    vTaskDelay(pdMS_TO_TICKS(5000 * (attempt + 1)));
+  }
+  return code;
+}
+
+String codeText(int code) {
+  if (code >= 200 && code < 300) return "ok";
+  if (code < 0) return "failed (" + HTTPClient::errorToString(code) + ")";
+  return "HTTP " + String(code);
+}
+
+void setStatus(const String& s) {
+  Lock l(statusMutex);
+  statusText = s;
+}
+
+void task(void*) {
+  AlertEvent ev;
+  for (;;) {
+    if (xQueueReceive(queue, &ev, portMAX_DELAY) != pdTRUE) continue;
+
+    for (int i = 0; i < 120 && WiFi.status() != WL_CONNECTED; i++) vTaskDelay(pdMS_TO_TICKS(1000));
+    if (WiFi.status() != WL_CONNECTED) {
+      setStatus(formatLocalTime(ev.t) + " " + String(ev.rule) + ": no Wi-Fi, not sent");
+      continue;
+    }
+
+    bool nEn, dEn, wEn, mEn;
+    String nServer, nTopic, nToken, dUrl, wUrl, name;
+    {
+      Lock l(cfgMutex);
+      nEn = cfg.ntfyEnabled && cfg.ntfyTopic.length() && (ev.dests & DEST_NTFY);
+      nServer = cfg.ntfyServer;
+      nTopic = cfg.ntfyTopic;
+      nToken = cfg.ntfyToken;
+      dEn = cfg.discordEnabled && cfg.discordUrl.length() && (ev.dests & DEST_DISCORD);
+      dUrl = cfg.discordUrl;
+      wEn = cfg.webhookEnabled && cfg.webhookUrl.length() && (ev.dests & DEST_WEBHOOK);
+      wUrl = cfg.webhookUrl;
+      mEn = cfg.mqttEnabled && (ev.dests & DEST_HA);
+      name = cfg.deviceName;
+    }
+
+    String title = Notify::title(ev, name);
+    String msg = Notify::message(ev);
+    String results;
+    auto addResult = [&](const char* sink, const String& r) {
+      if (results.length()) results += ", ";
+      results += sink;
+      results += " ";
+      results += r;
+    };
+
+    if (nEn) {
+      JsonDocument d;
+      d["topic"] = nTopic;
+      d["title"] = title;
+      d["message"] = msg;
+      bool urgent = ev.kind == AlertKind::Alert || ev.kind == AlertKind::Reminder;
+      d["priority"] = urgent ? ev.priority : 3;
+      JsonArray tags = d["tags"].to<JsonArray>();
+      if (ev.kind == AlertKind::Cleared) tags.add("white_check_mark");
+      else if (ev.kind == AlertKind::Test) tags.add("test_tube");
+      else if (ev.dir > 0) tags.add(ev.isLevel ? "arrow_up" : "chart_with_upwards_trend");
+      else tags.add(ev.isLevel ? "arrow_down" : "chart_with_downwards_trend");
+      String body;
+      serializeJson(d, body);
+      // ntfy JSON publishing: POST to the server root with "topic" in the body
+      addResult("ntfy", codeText(postWithRetry(nServer, body, nToken)));
+    }
+
+    if (dEn) {
+      JsonDocument d;
+      d["username"] = name;
+      d["content"] = "**" + title + "**\n" + msg;
+      String body;
+      serializeJson(d, body);
+      addResult("discord", codeText(postWithRetry(dUrl, body, "")));
+    }
+
+    if (wEn) {
+      JsonDocument d;
+      d["device"] = name;
+      d["id"] = deviceId;
+      d["event"] = Notify::eventType(ev);
+      d["rule"] = ev.rule;
+      d["rule_type"] = ev.isLevel ? "level" : "rate";
+      d["value"] = ev.value;
+      d["threshold"] = ev.threshold;
+      d["pressure"] = ev.pressure;
+      d["window_min"] = ev.windowMin;
+      d["time"] = ev.t;
+      d["title"] = title;
+      d["message"] = msg;
+      String body;
+      serializeJson(d, body);
+      addResult("webhook", codeText(postWithRetry(wUrl, body, "")));
+    }
+
+    if (mEn) addResult("home assistant", MqttHA::connected() ? "queued" : "offline (will retry)");
+    if (!results.length()) results = "no destinations enabled";
+
+    setStatus(formatLocalTime(ev.t) + " " + String(ev.rule) + " (" + Notify::eventType(ev) + "): " + results);
+    Serial.println("[notify] " + results);
+  }
+}
+}  // namespace
+
+namespace Notify {
+
+void begin() {
+  statusMutex = xSemaphoreCreateMutex();
+  queue = xQueueCreate(8, sizeof(AlertEvent));
+  xTaskCreatePinnedToCore(task, "notify", 12288, nullptr, 1, nullptr, 0);
+}
+
+void dispatch(const AlertEvent& ev) {
+  if (queue) xQueueSend(queue, &ev, 0);
+  MqttHA::queueEvent(ev);
+}
+
+String status() {
+  Lock l(statusMutex);
+  return statusText;
+}
+
+const char* eventType(const AlertEvent& ev) {
+  if (ev.kind == AlertKind::Test) return "test";
+  if (ev.kind == AlertKind::Cleared) return "cleared";
+  if (ev.isLevel) return ev.dir > 0 ? "above" : "below";
+  return ev.dir > 0 ? "rising" : "falling";
+}
+
+String title(const AlertEvent& ev, const String& name) {
+  switch (ev.kind) {
+    case AlertKind::Test: return name + ": test notification";
+    case AlertKind::Cleared: return name + ": " + ev.rule + " cleared";
+    case AlertKind::Reminder: return name + ": " + ev.rule + " (still active)";
+    default: return name + ": " + ev.rule;
+  }
+}
+
+String message(const AlertEvent& ev) {
+  String p = isnan(ev.pressure) ? String("--") : String(ev.pressure, 1);
+  if (ev.kind == AlertKind::Test) {
+    return "Notifications are working. Now " + p + " mbar, rate " +
+           (isnan(ev.value) ? String("not available yet") : signedRate(ev.value) + " mbar/hr") + ".";
+  }
+  if (ev.isLevel) {
+    String lvl = String(ev.value, 1);
+    if (ev.kind == AlertKind::Cleared) return "Pressure is back to " + lvl + " mbar.";
+    return "Pressure " + lvl + " mbar, " + (ev.dir > 0 ? "above " : "below ") +
+           String(ev.threshold, 1) + " mbar.";
+  }
+  if (ev.kind == AlertKind::Cleared) {
+    return String(ev.dir > 0 ? "Rise" : "Drop") + " has eased to " + signedRate(ev.value) +
+           " mbar/hr.\nNow " + p + " mbar.";
+  }
+  return String(ev.dir > 0 ? "Rising " : "Falling ") + signedRate(ev.value) + " mbar/hr (alert at " +
+         (ev.dir > 0 ? "+" : "-") + String(ev.threshold, 2) + " over " + String(ev.windowMin) +
+         " min).\nNow " + p + " mbar.";
+}
+
+}  // namespace Notify

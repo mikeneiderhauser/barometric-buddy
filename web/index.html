@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pressure Monitor</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--fg:#1d2330;--mut:#6b7385;--line:#e3e6ec;--acc:#2f6fde;--up:#d9480f;--down:#1971c2;--ok:#2b8a3e;--warn:#e8590c;--t:#c2255c;--h:#0c8599}
+@media(prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e6e9ef;--mut:#8b93a5;--line:#2a313d;--acc:#5b8def;--up:#ff8a4c;--down:#4dabf7;--ok:#51cf66;--warn:#ffa94d;--t:#f06595;--h:#3bc9db}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:18px;margin:0;flex:1}
+nav button{background:none;border:0;color:var(--mut);font:inherit;padding:6px 10px;border-radius:6px;cursor:pointer}
+nav button.on{background:var(--bg);color:var(--fg);font-weight:600}
+main{max-width:980px;margin:0 auto;padding:16px}
+.banner{background:var(--warn);color:#fff;padding:10px 14px;border-radius:8px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.lbl{color:var(--mut);font-size:13px}.big{font-size:30px;font-weight:650;margin:2px 0}.sub{color:var(--mut);font-size:13px}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--line)}
+.pill.rising{background:var(--up);color:#fff}.pill.falling{background:var(--down);color:#fff}.pill.none{background:var(--ok);color:#fff}
+.chartcard{margin-top:12px}.chartcard canvas{width:100%;height:240px;display:block}
+.ranges button{background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:4px 10px;margin-right:4px;cursor:pointer;font:inherit;font-size:13px}
+.ranges button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+fieldset{border:1px solid var(--line);border-radius:10px;background:var(--card);margin:0 0 12px;padding:12px 14px}
+legend{font-weight:650;padding:0 6px}
+.row{display:grid;grid-template-columns:220px 1fr;gap:8px 12px;align-items:center;margin:6px 0}
+@media(max-width:600px){.row{grid-template-columns:1fr}}
+.row label{color:var(--mut)}.hint{grid-column:2;color:var(--mut);font-size:12px;margin-top:-4px}
+@media(max-width:600px){.hint{grid-column:1}}
+input[type=text],input[type=password],input[type=number],input[type=url],select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit}
+input[type=checkbox]{width:18px;height:18px}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:7px;padding:8px 16px;font:inherit;font-weight:600;cursor:pointer}
+.btn.sec{background:var(--bg);color:var(--fg);border:1px solid var(--line)}.btn.danger{background:#c92a2a}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{color:var(--mut);width:40%}
+.msg{margin-left:8px;color:var(--mut)}
+.hidden{display:none}
+.rule{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;background:var(--bg)}
+.rule .rhead{display:flex;gap:8px;align-items:center}.rule .rhead input[type=text]{flex:1;font-weight:600}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 12px;margin-top:8px}
+.rgrid label{display:block;color:var(--mut);font-size:12px;margin-bottom:2px}
+.dests label{display:inline-flex;align-items:center;gap:4px;margin-right:10px;color:var(--fg);font-size:14px}
+.rulelist{margin:6px 0 0;padding:0;list-style:none;font-size:13px}.rulelist li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;color:var(--mut)}
+.rulelist li.on{color:var(--fg);font-weight:600}
+</style></head><body>
+<header><h1 id="devname">Pressure Monitor</h1>
+<nav><button data-tab="dash" class="on">Dashboard</button><button data-tab="settings">Settings</button><button data-tab="system">System</button></nav></header>
+<main>
+<div id="apbanner" class="banner hidden">Setup mode: enter your Wi-Fi under Settings and save. The device will reboot and join your network.</div>
+
+<section id="tab-dash">
+<div class="grid">
+ <div class="card"><div class="lbl">Pressure</div><div class="big" id="pressure">--</div><div class="sub" id="sealevel"></div></div>
+ <div class="card"><div class="lbl">Rate of change</div><div class="big" id="rate">--</div><div class="sub" id="ratesub"></div></div>
+ <div class="card"><div class="lbl">Temperature / Humidity</div><div class="big" id="temp">--</div><div class="sub" id="hum"></div></div>
+ <div class="card"><div class="lbl">Alerts</div><div style="margin:8px 0"><span class="pill" id="alert">--</span></div><ul class="rulelist" id="rulelist"></ul></div>
+</div>
+<div class="card chartcard"><div class="actions" style="justify-content:space-between"><b>Pressure (mbar)</b>
+ <div class="ranges" id="ranges"><button data-h="6">6h</button><button data-h="24" class="on">24h</button><button data-h="48">48h</button><button data-h="168">7d</button><button data-h="720">30d</button></div></div>
+ <canvas id="cp"></canvas></div>
+<div class="card chartcard"><b>Temperature (&deg;C) <span style="color:var(--h)">/ Humidity (%)</span></b><canvas id="cth"></canvas></div>
+<p class="sub" id="updated"></p>
+</section>
+
+<section id="tab-settings" class="hidden">
+<form id="cfgform" autocomplete="off">
+<fieldset><legend>Alert rules</legend>
+ <p class="sub" style="margin-top:0">Each rule alerts on its own. Add as many as you need (up to 12), for example a 1 mbar/hr heads-up and a 2 mbar/hr urgent alert.</p>
+ <div id="rules"></div>
+ <div class="actions" style="margin-top:8px"><button type="button" class="btn sec" id="addrate">+ Rate rule</button><button type="button" class="btn sec" id="addlevel">+ Level rule</button></div>
+ <div class="row" style="margin-top:14px"><label>Dashboard / HA rate window (min)</label><input type="number" min="10" max="360" name="window"></div>
+ <div class="hint">Window for the rate shown on the dashboard and sent to Home Assistant. Each rule has its own window.</div>
+</fieldset>
+
+<fieldset><legend>ntfy push notifications</legend>
+ <div class="row"><label>Enabled</label><input type="checkbox" name="ntfyEn"></div>
+ <div class="row"><label>Server</label><input type="url" name="ntfyServer" placeholder="https://ntfy.sh"></div>
+ <div class="row"><label>Topic</label><input type="text" name="ntfyTopic" placeholder="long-random-topic-name"></div>
+ <div class="hint">On the public server anyone who knows the topic can read it, so make it long and random. Subscribe to it in the ntfy app.</div>
+ <div class="row"><label>Access token (optional)</label><input type="password" name="ntfyToken"></div>
+</fieldset>
+
+<fieldset><legend>Home Assistant (MQTT)</legend>
+ <div class="row"><label>Enabled</label><input type="checkbox" name="mqttEn"></div>
+ <div class="row"><label>Broker host / IP</label><input type="text" name="mqttHost" placeholder="192.168.1.10"></div>
+ <div class="row"><label>Port</label><input type="number" name="mqttPort" min="1" max="65535"></div>
+ <div class="row"><label>Username</label><input type="text" name="mqttUser"></div>
+ <div class="row"><label>Password</label><input type="password" name="mqttPass"></div>
+ <div class="row"><label>Discovery prefix</label><input type="text" name="mqttPrefix" placeholder="homeassistant"></div>
+ <div class="row"><label>Base topic</label><input type="text" name="mqttBase" id="mqttBase"></div>
+ <div class="hint">The device and its sensors show up in Home Assistant automatically. Use the "Pressure alert" event entity as an automation trigger.</div>
+</fieldset>
+
+<fieldset><legend>Discord</legend>
+ <div class="row"><label>Enabled</label><input type="checkbox" name="discEn"></div>
+ <div class="row"><label>Webhook URL</label><input type="password" name="discUrl" placeholder="https://discord.com/api/webhooks/..."></div>
+</fieldset>
+
+<fieldset><legend>Generic webhook (JSON POST)</legend>
+ <div class="row"><label>Enabled</label><input type="checkbox" name="hookEn"></div>
+ <div class="row"><label>URL</label><input type="url" name="hookUrl" placeholder="https://example.com/hook"></div>
+</fieldset>
+
+<fieldset><legend>Wi-Fi</legend>
+ <div class="row"><label>Network (SSID)</label><div class="actions" style="flex-wrap:nowrap"><input type="text" name="ssid" list="ssids"><button type="button" class="btn sec" id="scanbtn">Scan</button></div></div>
+ <datalist id="ssids"></datalist>
+ <div class="row"><label>Password</label><input type="password" name="wpass"></div>
+ <div class="hint">Changing Wi-Fi reboots the device.</div>
+</fieldset>
+
+<fieldset><legend>Device</legend>
+ <div class="row"><label>Name</label><input type="text" name="name"></div>
+ <div class="row"><label>Admin password</label><input type="password" name="adminPass"></div>
+ <div class="hint">Protects settings and system actions (user name: admin). The dashboard stays viewable.</div>
+ <div class="row"><label>Time zone (POSIX)</label><input type="text" name="tz" list="tzs"></div>
+ <datalist id="tzs"><option value="EST5EDT,M3.2.0,M11.1.0">US Eastern</option><option value="CST6CDT,M3.2.0,M11.1.0">US Central</option><option value="MST7MDT,M3.2.0,M11.1.0">US Mountain</option><option value="MST7">Arizona</option><option value="PST8PDT,M3.2.0,M11.1.0">US Pacific</option><option value="UTC0">UTC</option></datalist>
+ <div class="row"><label>Altitude (m)</label><input type="number" step="1" name="alt"></div>
+ <div class="hint">Only used for the sea-level pressure display. Alerts use the measured rate, which altitude doesn't affect.</div>
+ <div class="row"><label>Sensor type</label><select name="sensor"><option value="auto">Auto-detect</option><option value="bme280">BME280</option><option value="aht20_bmp280">AHT20 + BMP280 combo board</option><option value="bmp280">BMP280 only (no humidity)</option></select></div>
+ <div class="hint">Auto-detect works for all of these. Pick one to get a warning if the wrong chip is fitted, such as a BMP280 sold as a BME280. Changing it reboots the device.</div>
+ <div class="row"><label>Temperature offset (&deg;C)</label><input type="number" step="0.1" name="tOff"></div>
+ <div class="row"><label>Humidity offset (%)</label><input type="number" step="0.5" name="hOff"></div>
+ <div class="row"><label>Keep history (days)</label><input type="number" min="1" max="365" name="retention"></div>
+</fieldset>
+<p class="sub">Password fields: leave blank to keep the saved value, or enter <b>-</b> to clear it.</p>
+<div class="actions"><button class="btn" type="submit">Save</button><span class="msg" id="savemsg"></span></div>
+</form>
+</section>
+
+<section id="tab-system" class="hidden">
+<div class="card"><table id="systable"></table></div>
+<div class="card" style="margin-top:12px"><b>Notifications</b><p class="sub" id="notifystat"></p>
+ <div class="actions"><button class="btn" id="testbtn">Send test notification</button><span class="msg" id="testmsg"></span></div></div>
+<div class="card" style="margin-top:12px"><b>Firmware update</b><p class="sub">Upload <code>.pio/build/esp32s3-n16r8/firmware.bin</code></p>
+ <div class="actions"><input type="file" id="fw" accept=".bin"><button class="btn" id="fwbtn">Upload</button><span class="msg" id="fwmsg"></span></div></div>
+<div class="card" style="margin-top:12px"><b>Maintenance</b><p></p>
+ <div class="actions"><button class="btn sec" id="rebootbtn">Reboot</button><button class="btn sec" id="clearbtn">Clear history</button><button class="btn danger" id="resetbtn">Factory reset</button><span class="msg" id="maintmsg"></span></div>
+ <p class="sub">You can also factory reset by holding the BOOT button for 6 seconds while it's running.</p></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
+let hours=24,status=null,hist=null,cfgLoaded=false;
+function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function fmt(v,d){return v==null||isNaN(v)?'--':Number(v).toFixed(d)}
+function signed(v,d){return v==null?'--':(v>=0?'+':'')+Number(v).toFixed(d)}
+
+function showTab(t){$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab==t));
+ ['dash','settings','system'].forEach(x=>$('#tab-'+x).classList.toggle('hidden',x!=t));
+ if(t=='settings'&&!cfgLoaded)loadConfig(); if(t=='dash')drawAll(); if(t=='system')renderSystem();}
+$$('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+
+async function api(path,opts){const r=await fetch(path,opts);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+
+async function loadStatus(){try{status=await api('/api/status');}catch(e){$('#updated').textContent='Offline: '+e.message;return}
+ const s=status;document.title=s.name;$('#devname').textContent=s.name;
+ $('#apbanner').classList.toggle('hidden',!s.ap);
+ $('#pressure').textContent=fmt(s.pressure,1)+' mbar';
+ $('#sealevel').textContent=s.seaLevel!=null&&s.seaLevel!=s.pressure?'Sea level '+fmt(s.seaLevel,1)+' mbar':(s.sensorOk?'':(s.sensorWarn||'Sensor not responding'));
+ const r=$('#rate');
+ if(s.rateValid){r.textContent=signed(s.rate,2)+' mbar/hr';r.style.color=s.rate>0.05?css('--up'):s.rate<-0.05?css('--down'):'';}
+ else{r.textContent='--';r.style.color='';}
+ $('#ratesub').textContent=s.rateValid?('over last '+s.window+' min'):('collecting data ('+s.window+' min needed)');
+ $('#temp').textContent=fmt(s.temp,1)+' °C';$('#hum').textContent=s.hum!=null?fmt(s.hum,0)+' % RH':'';
+ const a=$('#alert'),act=(s.rules||[]).filter(r=>r.active);
+ a.textContent=act.length?act.length+' active':'Normal';
+ a.className='pill '+(act.length?(act.some(r=>r.dir=='rise'||r.dir=='above')&&!act.some(r=>r.dir=='fall'||r.dir=='below')?'rising':'falling'):'none');
+ $('#rulelist').innerHTML=(s.rules||[]).map(r=>{const unit=r.type=='level'?' mbar':'';
+  const want=r.type=='level'?(r.dir=='above'?'\u2265 ':'\u2264 ')+r.thr+' mbar':(r.dir=='rise'?'\u2265 +':r.dir=='fall'?'\u2264 -':'\u00b1 ')+r.thr+'/hr ('+r.win+'m)';
+  const now=r.value==null?'--':(r.type=='level'?r.value:signed(r.value,2));
+  return '<li class="'+(r.active?'on':'')+'" title="'+esc(want)+'"><span>'+(r.active?'\u25cf ':'')+esc(r.name)+(r.en?'':' (off)')+'</span><span>'+now+unit+'</span></li>'}).join('');
+ $('#updated').textContent='Updated '+s.time;
+ if(!$('#tab-system').classList.contains('hidden'))renderSystem();
+ if(s.ap&&!s.configured&&!window._sentToSetup){window._sentToSetup=true;showTab('settings');}}
+
+async function loadHistory(){try{hist=await api('/api/history?hours='+hours);drawAll();}catch(e){}}
+$$('#ranges button').forEach(b=>b.onclick=()=>{$$('#ranges button').forEach(x=>x.classList.remove('on'));b.classList.add('on');hours=+b.dataset.h;loadHistory();});
+
+function drawChart(cv,t,series){
+ const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(!w)return;
+ cv.width=w*dpr;cv.height=h*dpr;const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,w,h);
+ const pad={l:52,r:series.some(s=>s.axis=='r')?44:12,t:10,b:26},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
+ c.font='12px system-ui,sans-serif';c.fillStyle=css('--mut');
+ if(!t||t.length<2){c.fillText('Not enough data yet',pad.l+10,pad.t+20);return}
+ const t0=t[0],t1=t[t.length-1],X=v=>pad.l+(v-t0)/(t1-t0||1)*pw;
+ const axes={};
+ for(const s of series){const vals=s.data.filter(v=>v!=null);if(!vals.length)continue;
+  let mn=Math.min(...vals),mx=Math.max(...vals);const ax=axes[s.axis]||(axes[s.axis]={mn,mx,dec:s.dec});
+  ax.mn=Math.min(ax.mn,mn);ax.mx=Math.max(ax.mx,mx);}
+ for(const k in axes){const a=axes[k];let span=a.mx-a.mn;const minSpan=k=='l'&&series[0].minSpan?series[0].minSpan:1;
+  if(span<minSpan){const m=(a.mx+a.mn)/2;a.mn=m-minSpan/2;a.mx=m+minSpan/2;span=minSpan}
+  a.mn-=span*0.08;a.mx+=span*0.08;a.Y=v=>pad.t+ph-(v-a.mn)/(a.mx-a.mn)*ph;}
+ c.strokeStyle=css('--line');c.lineWidth=1;
+ for(let i=0;i<=4;i++){const y=pad.t+ph*i/4;c.beginPath();c.moveTo(pad.l,y);c.lineTo(pad.l+pw,y);c.stroke();
+  if(axes.l){const v=axes.l.mx-(axes.l.mx-axes.l.mn)*i/4;c.fillStyle=css('--mut');c.textAlign='right';c.fillText(v.toFixed(axes.l.dec),pad.l-6,y+4);}
+  if(axes.r){const v=axes.r.mx-(axes.r.mx-axes.r.mn)*i/4;c.fillStyle=css('--h');c.textAlign='left';c.fillText(v.toFixed(axes.r.dec),pad.l+pw+6,y+4);}}
+ c.textAlign='center';c.fillStyle=css('--mut');const span=t1-t0,multi=span>2*86400;
+ for(let i=0;i<=4;i++){const tv=t0+span*i/4,d=new Date(tv*1000);
+  const lab=multi?(d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+'h':String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  c.fillText(lab,Math.min(Math.max(X(tv),pad.l+20),pad.l+pw-20),h-8);}
+ for(const s of series){const a=axes[s.axis];if(!a)continue;c.strokeStyle=s.color;c.lineWidth=2;c.beginPath();let pen=false;
+  for(let i=0;i<t.length;i++){const v=s.data[i];if(v==null){pen=false;continue}
+   const x=X(t[i]),y=a.Y(v);
+   if(pen&&t[i]-t[i-1]>Math.max(span/60,900)){pen=false}
+   pen?c.lineTo(x,y):c.moveTo(x,y);pen=true;}
+  c.stroke();}}
+function drawAll(){if(!hist)return;
+ drawChart($('#cp'),hist.t,[{data:hist.p,color:css('--acc'),axis:'l',dec:1,minSpan:2}]);
+ drawChart($('#cth'),hist.t,[{data:hist.tc,color:css('--t'),axis:'l',dec:1},{data:hist.rh,color:css('--h'),axis:'r',dec:0}]);}
+window.addEventListener('resize',drawAll);
+
+const DESTS=[['ntfy','ntfy'],['ha','Home Assistant'],['discord','Discord'],['webhook','Webhook']];
+function ruleHtml(r){const lvl=r.type=='level';
+ const dirs=lvl?[['below','Below'],['above','Above']]:[['fall','Falling'],['rise','Rising'],['either','Either way']];
+ return '<div class="rule" data-id="'+(r.id||0)+'" data-type="'+r.type+'">'+
+ '<div class="rhead"><input type="checkbox" class="r-en" title="Enabled"'+(r.en!==false?' checked':'')+'><input type="text" class="r-name" maxlength="31" value="'+esc(r.name||'')+'" placeholder="Rule name">'+
+ '<span class="pill">'+(lvl?'level':'rate')+'</span><button type="button" class="btn sec r-del" title="Remove">\u2715</button></div>'+
+ '<div class="rgrid">'+
+ '<div><label>Direction</label><select class="r-dir">'+dirs.map(d=>'<option value="'+d[0]+'"'+(r.dir==d[0]?' selected':'')+'>'+d[1]+'</option>').join('')+'</select></div>'+
+ '<div><label>'+(lvl?'Sea-level pressure (mbar)':'Threshold (mbar/hr)')+'</label><input type="number" class="r-thr" step="'+(lvl?'0.5':'0.05')+'" value="'+r.thr+'"></div>'+
+ (lvl?'<div><label>Clear after (mbar back)</label><input type="number" class="r-hyst" step="0.1" min="0.1" value="'+(r.hyst??1)+'"></div>'
+     :'<div><label>Window (min)</label><input type="number" class="r-win" min="10" max="360" value="'+(r.win??60)+'"></div>'+
+      '<div><label>Clear at (% of threshold)</label><input type="number" class="r-clr" min="10" max="100" value="'+(r.clr??75)+'"></div>')+
+ '<div><label>Cooldown (min)</label><input type="number" class="r-cool" min="0" max="1440" value="'+(r.cool??60)+'"></div>'+
+ '<div><label>Remind every (min, 0=off)</label><input type="number" class="r-rep" min="0" max="1440" value="'+(r.rep??0)+'"></div>'+
+ '<div><label>ntfy priority</label><select class="r-pri">'+[[3,'3 default'],[4,'4 high'],[5,'5 urgent']].map(p=>'<option value="'+p[0]+'"'+((r.pri??4)==p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
+ '</div><div class="rgrid"><div class="dests" style="grid-column:1/-1"><label style="display:inline;color:var(--mut);font-size:12px;margin-right:8px">Send to</label>'+
+ DESTS.map(d=>'<label><input type="checkbox" class="r-to" value="'+d[0]+'"'+(!r.to||r.to.includes(d[0])?' checked':'')+'>'+d[1]+'</label>').join('')+
+ '<label><input type="checkbox" class="r-nclr"'+(r.nclr!==false?' checked':'')+'>Notify when cleared</label></div></div></div>';}
+function renderRules(rules){$('#rules').innerHTML=rules.map(ruleHtml).join('');
+ $$('#rules .r-del').forEach(b=>b.onclick=()=>b.closest('.rule').remove());}
+function collectRules(){return [...$$('#rules .rule')].map(el=>{const q=c=>el.querySelector(c),num=(c,d)=>{const e=q(c);return e&&e.value!==''?parseFloat(e.value):d};
+ const r={id:+el.dataset.id,en:q('.r-en').checked,name:q('.r-name').value,type:el.dataset.type,dir:q('.r-dir').value,thr:num('.r-thr'),
+  cool:num('.r-cool',60),rep:num('.r-rep',0),pri:+q('.r-pri').value,nclr:q('.r-nclr').checked,to:[...el.querySelectorAll('.r-to:checked')].map(c=>c.value)};
+ if(r.type=='level')r.hyst=num('.r-hyst',1);else{r.win=num('.r-win',60);r.clr=num('.r-clr',75);}return r;});}
+function addRule(type){if($$('#rules .rule').length>=12){alert('Up to 12 rules');return}
+ const r=type=='level'?{type,name:'Pressure below 990',dir:'below',thr:990,hyst:1,cool:180,rep:0,pri:4}:{type,name:'Falling 1 mbar/hr',dir:'fall',thr:1,win:60,clr:75,cool:60,rep:0,pri:4};
+ $('#rules').insertAdjacentHTML('beforeend',ruleHtml(r));const el=$('#rules').lastElementChild;el.querySelector('.r-del').onclick=()=>el.remove();el.querySelector('.r-name').focus();}
+$('#addrate').onclick=()=>addRule('rate');$('#addlevel').onclick=()=>addRule('level');
+
+async function loadConfig(){try{const c=await api('/api/config');const f=$('#cfgform');
+ for(const el of f.elements){if(!el.name||!(el.name in c))continue;const v=c[el.name];
+  if(el.type=='checkbox')el.checked=!!v;else el.value=v??'';
+  if(el.type=='password'){el.value='';el.placeholder=c._has&&c._has[el.name]?'(saved, leave blank to keep)':'';}}
+ $('#mqttBase').placeholder=c._defaultBase;renderRules(c.rules||[]);cfgLoaded=true;}catch(e){$('#savemsg').textContent='Could not load settings: '+e.message}}
+
+$('#cfgform').onsubmit=async e=>{e.preventDefault();const f=e.target,o={rules:collectRules()};
+ for(const el of f.elements){if(!el.name)continue;
+  if(el.type=='checkbox')o[el.name]=el.checked;
+  else if(el.type=='number'){if(el.value!=='')o[el.name]=parseFloat(el.value)}
+  else if(el.type=='password'){if(el.value!=='')o[el.name]=el.value}
+  else o[el.name]=el.value;}
+ $('#savemsg').textContent='Saving...';
+ try{const r=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});
+  $('#savemsg').textContent=r.reboot?'Saved. Rebooting to apply...':'Saved.';cfgLoaded=false;if(!r.reboot)loadConfig();loadStatus();}
+ catch(err){$('#savemsg').textContent='Save failed: '+err.message}};
+
+$('#scanbtn').onclick=async()=>{$('#scanbtn').textContent='Scanning...';
+ for(let i=0;i<15;i++){try{const r=await api('/api/scan');if(!r.scanning){const dl=$('#ssids');dl.innerHTML='';
+   const seen=new Set();(r.networks||[]).sort((a,b)=>b.rssi-a.rssi).forEach(n=>{if(seen.has(n.ssid))return;seen.add(n.ssid);const o=document.createElement('option');o.value=n.ssid;o.label=n.rssi+' dBm'+(n.open?' (open)':'');dl.appendChild(o)});
+   $('#scanbtn').textContent='Scan ('+seen.size+')';return}}catch(e){break}await new Promise(r=>setTimeout(r,1000))}
+ $('#scanbtn').textContent='Scan';};
+
+function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed(0)+' KB';
+ const up=s.uptime,ut=Math.floor(up/86400)+'d '+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
+ const rows=[['Device ID',s.id],['Firmware',s.fw],['Uptime',ut],['Time',s.time],
+  ['Wi-Fi',s.wifi?s.ssid+' ('+s.rssi+' dBm)':'not connected'],['IP / host',s.ip+' / '+s.host],
+  ['Setup AP',s.ap?'on ('+s.apSsid+')':'off'],['Sensor',s.sensor+(s.sensorWarn?' ('+s.sensorWarn+')':'')],
+  ['Home Assistant (MQTT)',s.mqtt],['History in RAM',s.histRam+' min ('+s.histPending+' not yet saved)'],
+  ['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+', PSRAM '+kb(s.psram)]];
+ $('#systable').innerHTML=rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+String(r[1]).replace(/</g,'&lt;')+'</td></tr>').join('');
+ $('#notifystat').textContent='Last: '+s.notify;}
+
+async function post(path,msgEl,okText){$(msgEl).textContent='...';try{await api(path,{method:'POST'});$(msgEl).textContent=okText}catch(e){$(msgEl).textContent='Failed: '+e.message}}
+$('#testbtn').onclick=()=>{post('/api/test','#testmsg','Sent. Check your phone in a few seconds.');setTimeout(loadStatus,6000)};
+$('#rebootbtn').onclick=()=>{if(confirm('Reboot the device?'))post('/api/reboot','#maintmsg','Rebooting...')};
+$('#clearbtn').onclick=()=>{if(confirm('Delete all stored history?'))post('/api/clear-history','#maintmsg','History cleared.')};
+$('#resetbtn').onclick=()=>{if(confirm('Erase all settings (Wi-Fi included) and reboot into setup mode?'))post('/api/factory-reset','#maintmsg','Reset. Connect to the PressureMon setup network.')};
+$('#fwbtn').onclick=()=>{const f=$('#fw').files[0];if(!f){$('#fwmsg').textContent='Choose a .bin file';return}
+ const fd=new FormData();fd.append('firmware',f,f.name);const x=new XMLHttpRequest();x.open('POST','/update');
+ x.upload.onprogress=e=>{if(e.lengthComputable)$('#fwmsg').textContent=Math.round(e.loaded/e.total*100)+'%'};
+ x.onload=()=>{$('#fwmsg').textContent=x.status==200?'Done. Rebooting...':'Failed (HTTP '+x.status+')';if(x.status==200)setTimeout(()=>location.reload(),12000)};
+ x.onerror=()=>{$('#fwmsg').textContent='Upload error'};x.send(fd)};
+
+loadStatus();loadHistory();setInterval(loadStatus,15000);setInterval(loadHistory,120000);
+</script></body></html>
