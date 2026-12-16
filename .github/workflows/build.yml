@@ -16,7 +16,17 @@ jobs:
     name: Unit tests (native)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses SHA-256 object IDs, which actions/checkout doesn't support: fetch with git.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$AUTH" fetch -q --tags origin '+refs/heads/*:refs/remotes/origin/*' "${{ github.sha }}"
+          git checkout -q --detach "${{ github.sha }}"
+          git log --oneline -1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -35,9 +45,18 @@ jobs:
       matrix:
         env: [esp32s3-n16r8, esp32dev]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # git describe needs the tags for FW_VERSION
+      # The repository uses SHA-256 object IDs, which actions/checkout doesn't support: fetch with git
+      # (full history and tags: git describe sets FW_VERSION).
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$AUTH" fetch -q --tags origin '+refs/heads/*:refs/remotes/origin/*' "${{ github.sha }}"
+          git checkout -q --detach "${{ github.sha }}"
+          git log --oneline -1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
