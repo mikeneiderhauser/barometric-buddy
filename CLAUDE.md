@@ -19,12 +19,15 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
 - Target board: ESP32-S3 **N16R8** (16 MB flash, 8 MB octal PSRAM). Mike has an S3 board plugged in
   but hasn't confirmed it's an N16R8. Check the module marking or run `pio pkg exec -- esptool.py flash_id`
   before flashing. An N8R2 boot-loops with the OPI PSRAM setting (README "Other boards" has the changes).
-- Sensor on hand: AHT20 + BMP280 combo board. BME280 and BMP280-only are also supported.
+- Test board: ESP32-S3 with a **BME280** on I2C GPIO 8/9 (the same sensor as the old ESPHome unit,
+  address 0x76). Also on hand: AHT20 + BMP280 combo board. BMP280-only is supported too.
 
 ## Hardware
 
-- I2C: SDA = GPIO 8, SCL = GPIO 9, 3V3 power (`src/Shared.h`).
-- Avoid GPIO 35–37 (octal PSRAM), 0/3/45/46 (strapping), 19/20 (native USB).
+- I2C: S3 SDA = GPIO 8, SCL = GPIO 9; classic ESP32 SDA = 21, SCL = 22. Sensor on 3V3 (Mike powers the
+  S3 test board's BME280 from 3V3). Pins come from build flags, defaults in `src/Shared.h`.
+- S3: avoid GPIO 35–37 (octal PSRAM), 0/3/45/46 (strapping), 19/20 (native USB).
+- Classic ESP32: avoid GPIO 6–11 (flash), 0/2/5/12/15 (strapping), 34–39 (input only).
 - GPIO 0 (BOOT) held 6 s while running = factory reset.
 - Serial logs: UART ("COM") USB port at 115200 (`ARDUINO_USB_CDC_ON_BOOT=0`).
 
@@ -35,8 +38,16 @@ pio run                      # build
 pio run -t upload            # flash over USB
 pio device monitor           # serial logs
 ```
-Outputs in `.pio/build/esp32s3-n16r8/`: `firmware.bin` (OTA upload via web UI) and
-`firmware.factory.bin` (flash at 0x0).
+Outputs in `.pio/build/<env>/`: `firmware.bin` (OTA upload via web UI) and
+`firmware.factory.bin` (flash at 0x0; the merge script uses 0x1000 for the bootloader on classic ESP32).
+
+Targets (`platformio.ini`; shared settings in `[env]` / `[common]`):
+- `esp32s3-n16r8`: main target, the only one in `default_envs`.
+- `esp32dev`: classic ESP32 devkit (the old ESPHome unit's board), 4 MB flash, no PSRAM, I2C on GPIO 21/22,
+  `partitions_4mb.csv`. **Don't build it unless Mike asks, or as part of pushing to GitHub** (CI should build
+  both envs then). It has never been compiled; expect the 1.5 MB app slot to be the tight spot.
+- Per-board build flags: `I2C_SDA_PIN`, `I2C_SCL_PIN`, `BOARD_MODEL` (HA device model), `FW_ENV`
+  (shown in the UI). OTA rejects an image whose header chip id doesn't match the running chip.
 
 Build scripts follow Mike's net2rf-led repo (github.com/mikeneiderhauser/net2rf-led). Look there for
 conventions and reference implementations:
@@ -53,7 +64,7 @@ conventions and reference implementations:
 |---|---|
 | `main.cpp` | setup/loop; samples every 10 s, 1-minute averages → History → AlertEngine → MQTT state |
 | `Sensors.*` | detect + read BME280 / AHT20+BMP280 / BMP280 (chip ID 0x60 vs 0x58 tells BME from BMP) |
-| `History.*` | 48 h RAM ring (PSRAM) + per-UTC-day files `/h/<day>.bin` on LittleFS; least-squares rate |
+| `History.*` | 48 h RAM ring (PSRAM; 24 h in heap without PSRAM) + per-UTC-day files `/h/<day>.bin` on LittleFS; least-squares rate |
 | `AlertEngine.*` | per-rule state machine (hysteresis, cooldown, reminders, cleared messages) |
 | `Notify.*` | FreeRTOS task + queue sending ntfy (JSON publish), Discord, webhook with retries |
 | `MqttHA.*` | PubSubClient; HA discovery, retained state JSON, event entity; **main loop only** |
@@ -62,7 +73,8 @@ conventions and reference implementations:
 | `Config.*` | `AppConfig` + alert rules, JSON in `/config.json` on LittleFS |
 | `web/index.html` | single-page UI: dashboard (canvas charts), settings, rules editor, system |
 
-Partitions (`partitions.csv`): 2 × 3 MB app (OTA) + ~9.9 MB LittleFS labelled `spiffs`.
+Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS labelled `spiffs`;
+`partitions_4mb.csv` (classic ESP32) 2 × 1.5 MB app + 896 KB LittleFS.
 
 ### Concurrency rules
 - Async web handlers run in the AsyncTCP task; the main loop does sampling, MQTT and flushing; Notify has its own task.
@@ -90,9 +102,12 @@ Partitions (`partitions.csv`): 2 × 3 MB app (OTA) + ~9.9 MB LittleFS labelled `
    advertising (`_pressuremon._tcp`) and a peers list on the dashboard. Optionally dedupe alerts:
    the lowest online device id sends a combined alert, and others suppress while it's alive.
    net2rf-led `src/peers.*` does similar mDNS + heartbeat + lowest-id election.
-3. Web flasher page (like net2rf-led `docs/flash/`) for flashing units from a browser.
-4. CSV export of history (needs a chunked response; 30 days is too big for AsyncResponseStream).
-5. Optional: Pushover destination, CA-bundle TLS verification, classic ESP32 (WROOM-32E) build env,
+3. GitHub Actions workflow building both envs (`esp32s3-n16r8`, `esp32dev`) and attaching the
+   `firmware.bin` / `firmware.factory.bin` of each to releases. First compile of `esp32dev` happens here
+   unless Mike asks earlier.
+4. Web flasher page (like net2rf-led `docs/flash/`) for flashing units from a browser.
+5. CSV export of history (needs a chunked response; 30 days is too big for AsyncResponseStream).
+6. Optional: Pushover destination, CA-bundle TLS verification,
    3D-printed enclosure (two chambers: board pocket + vented sensor chamber; the S3 devkit has no mounting holes).
 
 ## Notes on Mike's preferences

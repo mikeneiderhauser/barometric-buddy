@@ -130,7 +130,7 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <div class="card"><table id="systable"></table></div>
 <div class="card" style="margin-top:12px"><b>Notifications</b><p class="sub" id="notifystat"></p>
  <div class="actions"><button class="btn" id="testbtn">Send test notification</button><span class="msg" id="testmsg"></span></div></div>
-<div class="card" style="margin-top:12px"><b>Firmware update</b><p class="sub">Upload <code>.pio/build/esp32s3-n16r8/firmware.bin</code></p>
+<div class="card" style="margin-top:12px"><b>Firmware update</b><p class="sub">Upload <code>.pio/build/<span id="fwenv">esp32s3-n16r8</span>/firmware.bin</code> (the build for this board)</p>
  <div class="actions"><input type="file" id="fw" accept=".bin"><button class="btn" id="fwbtn">Upload</button><span class="msg" id="fwmsg"></span></div></div>
 <div class="card" style="margin-top:12px"><b>Maintenance</b><p></p>
  <div class="actions"><button class="btn sec" id="rebootbtn">Reboot</button><button class="btn sec" id="clearbtn">Clear history</button><button class="btn danger" id="resetbtn">Factory reset</button><span class="msg" id="maintmsg"></span></div>
@@ -263,11 +263,12 @@ $('#scanbtn').onclick=async()=>{$('#scanbtn').textContent='Scanning...';
 
 function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed(0)+' KB';
  const up=s.uptime,ut=Math.floor(up/86400)+'d '+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
- const rows=[['Device ID',s.id],['Firmware',s.fw],['Uptime',ut],['Time',s.time],
+ const rows=[['Device ID',s.id],['Firmware',s.fw+' ('+s.env+')'],['Uptime',ut],['Time',s.time],
   ['Wi-Fi',s.wifi?s.ssid+' ('+s.rssi+' dBm)':'not connected'],['IP / host',s.ip+' / '+s.host],
   ['Setup AP',s.ap?'on ('+s.apSsid+')':'off'],['Sensor',s.sensor+(s.sensorWarn?' ('+s.sensorWarn+')':'')],
   ['Home Assistant (MQTT)',s.mqtt],['History in RAM',s.histRam+' min ('+s.histPending+' not yet saved)'],
-  ['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+', PSRAM '+kb(s.psram)]];
+  ['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+(s.psram?', PSRAM '+kb(s.psram):'')]];
+ if(s.env)$('#fwenv').textContent=s.env;
  $('#systable').innerHTML=rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+String(r[1]).replace(/</g,'&lt;')+'</td></tr>').join('');
  $('#notifystat').textContent='Last: '+s.notify;}
 
@@ -279,7 +280,8 @@ $('#resetbtn').onclick=()=>{if(confirm('Erase all settings (Wi-Fi included) and 
 $('#fwbtn').onclick=()=>{const f=$('#fw').files[0];if(!f){$('#fwmsg').textContent='Choose a .bin file';return}
  const fd=new FormData();fd.append('firmware',f,f.name);const x=new XMLHttpRequest();x.open('POST','/update');
  x.upload.onprogress=e=>{if(e.lengthComputable)$('#fwmsg').textContent=Math.round(e.loaded/e.total*100)+'%'};
- x.onload=()=>{$('#fwmsg').textContent=x.status==200?'Done. Rebooting...':'Failed (HTTP '+x.status+')';if(x.status==200)setTimeout(()=>location.reload(),12000)};
+ x.onload=()=>{let err='';try{err=JSON.parse(x.responseText).error||''}catch(e){}
+  $('#fwmsg').textContent=x.status==200?'Done. Rebooting...':'Failed: '+(err||'HTTP '+x.status);if(x.status==200)setTimeout(()=>location.reload(),12000)};
  x.onerror=()=>{$('#fwmsg').textContent='Upload error'};x.send(fd)};
 
 loadStatus();loadHistory();setInterval(loadStatus,15000);setInterval(loadHistory,120000);

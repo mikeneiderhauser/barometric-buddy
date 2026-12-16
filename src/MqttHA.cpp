@@ -38,7 +38,7 @@ void addDevice(JsonDocument& d) {
   ids.add("pressuremon_" + deviceId);
   dev["name"] = devName;
   dev["manufacturer"] = "DIY";
-  dev["model"] = "ESP32-S3 Pressure Monitor";
+  dev["model"] = BOARD_MODEL " Pressure Monitor";
   dev["sw_version"] = FW_VERSION;
   dev["configuration_url"] = "http://" + WiFi.localIP().toString() + "/";
 }

@@ -1,4 +1,4 @@
-# Pressure Monitor (ESP32-S3)
+# Pressure Monitor (ESP32-S3 / ESP32)
 
 Stand-alone barometric pressure monitor. It measures the rate of pressure change on the device itself
 and alerts when pressure rises or falls faster than a threshold (mbar/hr). No Home Assistant needed,
@@ -9,18 +9,22 @@ but it integrates with HA when one is available.
 - Alerts: a list of rules (rate in mbar/hr, or pressure level), each with its own threshold, window, cooldown, reminders, priority and destinations
 - Notifications: **ntfy**, **Home Assistant** (MQTT discovery), **Discord** webhook, generic **JSON webhook**, all at once if you like
 - Web dashboard with charts (6 h to 30 d), settings page, Wi-Fi setup portal, OTA firmware upload
-- History: 1-minute averages on internal flash (LittleFS, ~9.9 MB, default 60 days kept). No SD card.
+- History: 1-minute averages on internal flash (LittleFS, ~9.9 MB on the S3, default 60 days kept). No SD card.
+- Boards: ESP32-S3 N16R8 (main target) and classic ESP32 devkits (`esp32dev`, e.g. the old ESPHome sensor)
 
 ## Hardware
 
-| Sensor pin | ESP32-S3 |
-|---|---|
-| VCC | 3V3 (not 5V) |
-| GND | GND |
-| SDA | GPIO 8 |
-| SCL | GPIO 9 |
+| Sensor pin | ESP32-S3 (`esp32s3-n16r8`) | Classic ESP32 (`esp32dev`) |
+|---|---|---|
+| VCC | 3V3 (not 5V) | 3V3 (not 5V) |
+| GND | GND | GND |
+| SDA | GPIO 8 | GPIO 21 |
+| SCL | GPIO 9 | GPIO 22 |
 
-Avoid GPIO 35–37 (octal PSRAM), 0/3/45/46 (strapping) and 19/20 (USB). Pins are in `src/Shared.h`.
+Power the sensor from 3V3: some breakouts pull SDA/SCL up to their supply, and ESP32 pins are not 5 V tolerant.
+Pins are set per board in `platformio.ini` (`I2C_SDA_PIN` / `I2C_SCL_PIN`).
+On the S3, avoid GPIO 35–37 (octal PSRAM), 0/3/45/46 (strapping) and 19/20 (USB).
+On the classic ESP32, avoid GPIO 6–11 (flash), 0/2/5/12/15 (strapping) and 34–39 (input only).
 
 The build targets an **N16R8** module (16 MB flash, 8 MB octal PSRAM). For an N8R2 board, see
 "Other boards" below.
@@ -28,13 +32,16 @@ The build targets an **N16R8** module (16 MB flash, 8 MB octal PSRAM). For an N8
 ## Build and flash
 
 ```
-pio run -t upload          # first time over USB
+pio run -t upload          # S3 (the default target), first time over USB
 pio device monitor         # logs at 115200 on the UART ("COM") port
+
+pio run -e esp32dev -t upload   # classic ESP32 (not built by plain `pio run`)
 ```
 
-The build also writes `.pio/build/esp32s3-n16r8/firmware.factory.bin` (bootloader + partitions + app),
+The build also writes `.pio/build/<env>/firmware.factory.bin` (bootloader + partitions + app),
 which you can flash at 0x0 with any ESP flashing tool, e.g. `esptool.py write_flash 0x0 firmware.factory.bin`.
-After that, update over the web: System → Firmware update → `firmware.bin`.
+After that, update over the web: System → Firmware update → `firmware.bin` from the same `<env>`
+folder. The device refuses an image built for the other chip.
 
 The tooling follows net2rf-led: `tools/version.py` (version from `git describe`), `tools/embed_ui.py`
 (gzips `web/index.html` into `src/web_ui.h`, so edit the HTML file, not the header), `tools/merge_factory.py`.
@@ -168,8 +175,9 @@ priority, tests and "cleared" messages use the default priority.
 
 - **N8R2** (8 MB flash, 2 MB quad PSRAM): set `board_build.arduino.memory_type = qio_qspi`,
   `board_upload.flash_size = 8MB`, and use an 8 MB partition table (e.g. two 3 MB app slots + ~1.9 MB LittleFS).
-- **Classic ESP32 (WROOM-32E)**: change `board`, drop the PSRAM lines and pick an I2C pin pair; history
-  then lives in normal RAM (46 KB), which still fits.
+- **Classic ESP32 (WROOM-32 / devkit)**: use the `esp32dev` environment. It assumes 4 MB flash
+  (`partitions_4mb.csv`: two 1.5 MB app slots + 896 KB LittleFS, roughly 5 weeks of history; the oldest
+  days are pruned when flash is 90% full) and keeps 24 h of history in RAM instead of 48 h.
 
 ## Files
 

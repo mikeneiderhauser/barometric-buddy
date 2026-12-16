@@ -5,6 +5,7 @@
 #include <LittleFS.h>
 #include <Update.h>
 #include <WiFi.h>
+#include <sdkconfig.h>
 
 #include "AlertEngine.h"
 #include "Config.h"
@@ -19,6 +20,21 @@
 namespace {
 AsyncWebServer server(80);
 bool uploadAuthorized = false;
+bool uploadWrongChip = false;  // image built for another chip (e.g. S3 firmware on a classic ESP32)
+
+// The app image header (esp_image_header_t) holds the target chip id at bytes 12-13.
+// Rejecting a mismatch keeps an S3 build from being flashed onto a classic ESP32 unit and vice versa.
+bool imageMatchesChip(const uint8_t* data, size_t len) {
+#ifdef CONFIG_IDF_FIRMWARE_CHIP_ID
+  if (len < 14 || data[0] != 0xE9) return true;  // not an app header: let Update report the error
+  uint16_t chip = data[12] | (data[13] << 8);
+  return chip == CONFIG_IDF_FIRMWARE_CHIP_ID;
+#else
+  (void)data;
+  (void)len;
+  return true;
+#endif
+}
 
 String adminPass() {
   Lock l(cfgMutex);
@@ -71,6 +87,8 @@ void handleStatus(AsyncWebServerRequest* r) {
   }
   d["id"] = deviceId;
   d["fw"] = FW_VERSION;
+  d["board"] = BOARD_MODEL;
+  d["env"] = FW_ENV;
   d["uptime"] = millis() / 1000;
   d["ip"] = Net::ip();
   d["host"] = Net::hostname() + ".local";
@@ -241,6 +259,11 @@ void begin() {
           r->requestAuthentication();
           return;
         }
+        if (uploadWrongChip) {
+          r->send(400, "application/json",
+                  "{\"ok\":false,\"error\":\"firmware is for a different board (expected " FW_ENV ")\"}");
+          return;
+        }
         bool ok = Update.isFinished() && !Update.hasError();
         r->send(ok ? 200 : 500, "application/json",
                 ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"update failed\"}");
@@ -253,9 +276,14 @@ void begin() {
           uploadAuthorized = pass.isEmpty() || r->authenticate("admin", pass.c_str());
           if (!uploadAuthorized) return;
           Serial.printf("[ota] receiving %s\n", filename.c_str());
+          uploadWrongChip = !imageMatchesChip(data, len);
+          if (uploadWrongChip) {
+            Serial.println("[ota] rejected: image is for a different chip (expected " FW_ENV ")");
+            return;
+          }
           if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) Update.printError(Serial);
         }
-        if (!uploadAuthorized) return;
+        if (!uploadAuthorized || uploadWrongChip) return;
         if (len && Update.write(data, len) != len) Update.printError(Serial);
         if (final) {
           if (Update.end(true)) Serial.printf("[ota] done, %u bytes\n", (unsigned)(index + len));

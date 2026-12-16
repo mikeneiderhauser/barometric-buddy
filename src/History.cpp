@@ -8,21 +8,25 @@
 #include "Shared.h"
 
 namespace {
-constexpr size_t RING_CAP = 2880;  // 48 h of 1-minute records (~46 KB, in PSRAM)
+// 1-minute records kept in RAM: 48 h (~46 KB) in PSRAM, or 24 h (~23 KB) on boards without PSRAM
+// (classic ESP32). Older data is read from the day files, so only the RAM footprint changes.
+constexpr size_t RING_CAP_PSRAM = 2880;
+constexpr size_t RING_CAP_NO_PSRAM = 1440;
 constexpr const char* DIR = "/h";
 
+size_t ringCap = 0;  // set in begin()
 HistRec* ring = nullptr;
 size_t head = 0;     // next write slot
 size_t cnt = 0;      // records in ring
 size_t pending = 0;  // newest records not yet written to flash
 SemaphoreHandle_t dataMutex = nullptr;
 
-inline const HistRec& at(size_t i) { return ring[(head + RING_CAP - cnt + i) % RING_CAP]; }
+inline const HistRec& at(size_t i) { return ring[(head + ringCap - cnt + i) % ringCap]; }
 
 void push(const HistRec& r) {
   ring[head] = r;
-  head = (head + 1) % RING_CAP;
-  if (cnt < RING_CAP) cnt++;
+  head = (head + 1) % ringCap;
+  if (cnt < ringCap) cnt++;
 }
 
 String dayPath(uint32_t day) { return String(DIR) + "/" + String(day) + ".bin"; }
@@ -57,16 +61,23 @@ namespace History {
 
 void begin() {
   dataMutex = xSemaphoreCreateMutex();
-  size_t bytes = RING_CAP * sizeof(HistRec);
-  ring = static_cast<HistRec*>(psramFound() ? ps_malloc(bytes) : malloc(bytes));
-  if (!ring) Serial.println("[hist] ERROR: ring allocation failed");
+  bool psram = psramFound();
+  ringCap = psram ? RING_CAP_PSRAM : RING_CAP_NO_PSRAM;
+  size_t bytes = ringCap * sizeof(HistRec);
+  ring = static_cast<HistRec*>(psram ? ps_malloc(bytes) : malloc(bytes));
+  if (!ring) {
+    ringCap = 0;
+    Serial.println("[hist] ERROR: ring allocation failed");
+  } else {
+    Serial.printf("[hist] RAM ring: %u h in %s\n", (unsigned)(ringCap / 60), psram ? "PSRAM" : "heap");
+  }
   Lock l(fsMutex);
   if (!LittleFS.exists(DIR)) LittleFS.mkdir(DIR);
 }
 
 void loadRecent(uint32_t now) {
   if (!ring) return;
-  uint32_t from = now - RING_CAP * 60;
+  uint32_t from = now - ringCap * 60;
   uint32_t lastT = 0;
   size_t loaded = 0;
   for (uint32_t day = from / 86400; day <= now / 86400; day++) {

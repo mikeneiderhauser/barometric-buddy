@@ -1,4 +1,4 @@
-// ESP32-S3 barometric pressure monitor
+// ESP32 / ESP32-S3 barometric pressure monitor
 // - Samples AHT20 + BMP280 every 10 s, stores 1-minute averages
 // - Computes pressure rate (mbar/hr) on-device; configurable alert rules (rate and level)
 // - Web dashboard + settings, setup portal, OTA updates
@@ -124,7 +124,8 @@ void checkBootButton() {
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Serial.printf("\n[main] Pressure Monitor %s\n", FW_VERSION);
+  Serial.printf("\n[main] Pressure Monitor %s (%s, SDA=%d SCL=%d)\n", FW_VERSION, FW_ENV, PIN_I2C_SDA,
+                PIN_I2C_SCL);
 
   fsMutex = xSemaphoreCreateMutex();
   cfgMutex = xSemaphoreCreateMutex();

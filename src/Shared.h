@@ -7,10 +7,24 @@
 #define FW_VERSION "dev"
 #endif
 
+// ---- Board (set per environment in platformio.ini) ----
+#ifndef BOARD_MODEL
+#define BOARD_MODEL "ESP32-S3"
+#endif
+#ifndef FW_ENV
+#define FW_ENV "esp32s3-n16r8"
+#endif
+#ifndef I2C_SDA_PIN
+#define I2C_SDA_PIN 8
+#endif
+#ifndef I2C_SCL_PIN
+#define I2C_SCL_PIN 9
+#endif
+
 // ---- Pins ----
-static constexpr int PIN_I2C_SDA = 8;
-static constexpr int PIN_I2C_SCL = 9;
-static constexpr int PIN_BOOT_BTN = 0;   // hold 6 s at runtime = factory reset
+static constexpr int PIN_I2C_SDA = I2C_SDA_PIN;
+static constexpr int PIN_I2C_SCL = I2C_SCL_PIN;
+static constexpr int PIN_BOOT_BTN = 0;   // hold 6 s at runtime = factory reset (BOOT on every devkit)
 
 // ---- Timing ----
 static constexpr uint32_t SAMPLE_INTERVAL_MS = 10000;      // sensor read
