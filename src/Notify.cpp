@@ -107,14 +107,15 @@ void task(void*) {
       d["topic"] = nTopic;
       d["title"] = title;
       d["message"] = msg;
-      bool urgent = ev.kind == AlertKind::Alert || ev.kind == AlertKind::Reminder || sys;
+      bool urgent = ev.kind == AlertKind::Alert || ev.kind == AlertKind::Reminder || sys ||
+                    ev.kind == AlertKind::Test;  // test: 3, or 5 for the urgent test
       d["priority"] = urgent ? ev.priority : 3;
       // Tapping the notification opens the dashboard (works when the phone is on the same network)
       if (WiFi.status() == WL_CONNECTED) d["click"] = "http://" + WiFi.localIP().toString() + "/";
       JsonArray tags = d["tags"].to<JsonArray>();
       if (sys) tags.add(ev.tag[0] ? ev.tag : "information_source");
       else if (ev.kind == AlertKind::Cleared) tags.add("white_check_mark");
-      else if (ev.kind == AlertKind::Test) tags.add("test_tube");
+      else if (ev.kind == AlertKind::Test) tags.add(ev.priority >= 5 ? "rotating_light" : "test_tube");
       else if (ev.dir > 0) tags.add(ev.isLevel ? "arrow_up" : "chart_with_upwards_trend");
       else tags.add(ev.isLevel ? "arrow_down" : "chart_with_downwards_trend");
       String body;
@@ -203,8 +204,9 @@ const char* eventType(const AlertEvent& ev) {
 
 String title(const AlertEvent& ev, const String& name) {
   switch (ev.kind) {
-    case AlertKind::Test: return name + ": test notification";
-    case AlertKind::System: return name + ": " + ev.rule;
+    case AlertKind::Test:
+      return name + (ev.priority >= 5 ? ": urgent test notification" : ": test notification");
+    case AlertKind::System: return name + " (" + deviceId + "): " + ev.rule;  // id: tells units apart on a fleet topic
     case AlertKind::Cleared: return name + ": " + ev.rule + " cleared";
     case AlertKind::Reminder: return name + ": " + ev.rule + " (still active)";
     default: return name + ": " + ev.rule;
@@ -215,9 +217,16 @@ String message(const AlertEvent& ev) {
   if (ev.kind == AlertKind::System) return ev.text;
   String p = isnan(ev.pressure) ? String("--") : String(ev.pressure, 1);
   if (ev.kind == AlertKind::Test) {
-    return "Notifications are working. Now " + p + " mbar, rate " +
-           (isnan(ev.value) ? String("not available yet") : signedRate(ev.value) + " mbar/hr") + ".";
+    String m = "Notifications are working. Now " + p + " mbar";
+    if (!isnan(ev.tempC)) m += ", " + String(ev.tempC, 1) + " \xC2\xB0" "C";
+    if (!isnan(ev.humidity)) m += ", " + String(ev.humidity, 0) + " % RH";
+    m += ", rate " + (isnan(ev.value) ? String("not available yet") : signedRate(ev.value) + " mbar/hr") + ".";
+    if (ev.priority >= 5)
+      m += "\nThis is how a priority 5 (urgent) alert arrives. If it didn't sound in Do Not Disturb or silent "
+           "mode, allow ntfy to override Do Not Disturb in the phone's notification settings.";
+    return m;
   }
+
   if (ev.isLevel) {
     String lvl = String(ev.value, 1);
     if (ev.kind == AlertKind::Cleared) return "Pressure is back to " + lvl + " mbar.";

@@ -78,7 +78,7 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 
 <section id="tab-conn" class="hidden">
 <div class="card" style="margin-bottom:12px"><b>Notifications</b><p class="sub" id="notifystat"></p>
- <div class="actions"><button class="btn" id="testbtn">Send test notification</button><span class="msg" id="testmsg"></span></div></div>
+ <div class="actions"><button class="btn" id="testbtn">Send test notification</button><button class="btn sec" id="urgentbtn" title="ntfy priority 5: check the phone breaks through Do Not Disturb">Send urgent test</button><span class="msg" id="testmsg"></span></div></div>
 <form class="cfg" autocomplete="off">
 <fieldset><legend>ntfy push notifications</legend>
  <div class="row"><label>Enabled</label><input type="checkbox" name="ntfyEn"></div>
@@ -133,6 +133,8 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="row"><label>Admin password</label><input type="password" name="adminPass"></div>
  <div class="hint">Protects settings and system actions (user name: admin). The dashboard stays viewable.</div>
  <div class="row"><label>Time zone (POSIX)</label><input type="text" name="tz" list="tzs"></div>
+ <div class="row"><label>NTP server</label><input type="text" name="ntp" placeholder="pool.ntp.org"></div>
+ <div class="hint">Where the clock is set from. Use your router's address if the network blocks internet time servers. time.google.com and time.nist.gov are always tried as fallbacks.</div>
  <datalist id="tzs"><option value="EST5EDT,M3.2.0,M11.1.0">US Eastern</option><option value="CST6CDT,M3.2.0,M11.1.0">US Central</option><option value="MST7MDT,M3.2.0,M11.1.0">US Mountain</option><option value="MST7">Arizona</option><option value="PST8PDT,M3.2.0,M11.1.0">US Pacific</option><option value="UTC0">UTC</option></datalist>
  <div class="row"><label>Altitude (m)</label><input type="number" step="1" name="alt"></div>
  <div class="hint">Only used for the sea-level pressure display. Alerts use the measured rate, which altitude doesn't affect.</div>
@@ -322,6 +324,7 @@ function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed
 
 async function post(path,msgEl,okText){$(msgEl).textContent='...';try{await api(path,{method:'POST'});$(msgEl).textContent=okText}catch(e){$(msgEl).textContent='Failed: '+e.message}}
 $('#testbtn').onclick=()=>{post('/api/test','#testmsg','Sent. Check your phone in a few seconds.');setTimeout(loadStatus,6000)};
+$('#urgentbtn').onclick=()=>{post('/api/test?urgent=1','#testmsg','Urgent test sent (priority 5). Try it with the phone on silent / Do Not Disturb.');setTimeout(loadStatus,6000)};
 $('#rebootbtn').onclick=()=>{if(confirm('Reboot the device?'))post('/api/reboot','#maintmsg','Rebooting...')};
 $('#clearbtn').onclick=()=>{if(confirm('Delete all stored history?'))post('/api/clear-history','#maintmsg','History cleared.')};
 $('#resetbtn').onclick=()=>{if(confirm('Erase all settings (Wi-Fi included) and reboot into setup mode?'))post('/api/factory-reset','#maintmsg','Reset. Connect to the PressureMon setup network.')};

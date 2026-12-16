@@ -39,6 +39,7 @@ struct AppConfig {
   String deviceName = "Pressure Monitor";
   String adminPass = "";                      // empty = no login required
   String tz = "EST5EDT,M3.2.0,M11.1.0";       // POSIX TZ string
+  String ntpServer = "pool.ntp.org";          // primary; time.google.com and time.nist.gov are fallbacks
   float altitudeM = 0;                        // for sea-level pressure display
   float tempOffset = 0;                       // °C, corrects self-heating
   float humOffset = 0;                        // %RH
@@ -77,7 +78,13 @@ struct AppConfig {
   String ntfyServer = "https://ntfy.sh";
   String ntfyToken;
   bool ntfySystem = true;       // device messages: startup / update, warm-up done, sensor lost / back
-  String ntfySysTopic;          // empty = same topic as alerts
+  // System messages topic, empty = same topic as alerts. DEFAULT_NTFY_SYS_TOPIC (set in the git-ignored
+  // platformio_local.ini) pre-fills a fleet topic so the builder sees every unit come online.
+#ifdef DEFAULT_NTFY_SYS_TOPIC
+  String ntfySysTopic = DEFAULT_NTFY_SYS_TOPIC;
+#else
+  String ntfySysTopic;
+#endif
 
   // MQTT / Home Assistant
   bool mqttEnabled = false;

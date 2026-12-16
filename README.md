@@ -50,6 +50,21 @@ The tooling follows net2rf-led: `tools/version.py` (version from `git describe`)
 `platformio.ini` sets `DEFAULT_NTFY_TOPIC="your_long_random_topic"`, so every freshly flashed or
 factory-reset unit starts with ntfy on and that topic set. Remove that line to ship units with ntfy off.
 
+### Fleet topic (system messages)
+To see every unit you build come online, set a fleet topic in `platformio_local.ini` (git-ignored, so the
+name stays out of the repo):
+
+```ini
+[local]
+build_flags =
+    '-DDEFAULT_NTFY_SYS_TOPIC="your_long_random_fleet_topic"'
+```
+
+New and factory-reset units then send their system messages (started, updated, monitoring active, sensor
+problems) there, titled with the device name and id, e.g. "Office (5915cc): Started". The host can change
+or clear it under Connections → ntfy → System topic, or turn system messages off. Units that already have
+saved settings keep their current system topic until changed or factory reset.
+
 ## First-time setup
 
 1. Power it up. With no Wi-Fi saved it opens a network **PressureMon-xxxxxx** (open, setup only).
@@ -58,6 +73,12 @@ factory-reset unit starts with ntfy on and that topic set. Remove that line to s
 4. Find it at **http://pressuremon-xxxxxx.local** or its IP (shown on the router or in the serial log).
 5. Set an **admin password** (System → Device). The dashboard stays public; settings need user `admin`.
 6. System → **Send test notification**.
+
+**Clock.** Time comes from NTP: `pool.ntp.org` by default (System → Device → NTP server; use your router's
+address if the network blocks internet time servers), with time.google.com and time.nist.gov as fallbacks.
+Until the clock is set (for example power is back but the internet isn't), readings are kept against
+uptime (up to 24 h) and added to the history with their real times once it syncs. Rates and alerts start
+at that point.
 
 If the saved Wi-Fi is unreachable for 30 s, the setup network comes back alongside so you can fix it.
 Hold **BOOT** for 6 s while running to factory reset.
@@ -191,11 +212,12 @@ notification channel) override Do Not Disturb in the system notification setting
 Critical Alerts need an Apple entitlement that ntfy doesn't advertise, so don't rely on 5 breaking
 through Do Not Disturb or silent mode there. A Pushover destination (open item) is the option if that matters.
 
-**System messages** (`ntfySys`, on by default) go to the same topic, or to `ntfySysTopic` if set:
+**System messages** (`ntfySys`, on by default) go to `ntfySysTopic` if set (see "Fleet topic"), otherwise to
+the alert topic. Titles include the device id:
 
 | Message | When | ntfy priority |
 |---|---|---|
-| Started / Firmware updated | first Wi-Fi connection after boot: version (and previous version), restart reason, IP, RSSI, sensor | 2, or 4 after a crash, watchdog or brownout |
+| Started / Firmware updated | after boot, once the clock is set (at most 30 s after Wi-Fi connects): version (and previous version), restart reason, IP, RSSI, sensor | 2, or 4 after a crash, watchdog or brownout |
 | Monitoring active | the dashboard rate (`window`) is available, so alerts are armed | 2 |
 | Sensor problem | no pressure readings for 2 minutes | 4 |
 | Sensor back | readings resumed | 3 |

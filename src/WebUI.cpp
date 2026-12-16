@@ -298,13 +298,15 @@ void handleTest(AsyncWebServerRequest* r) {
   if (!checkAuth(r)) return;
   AlertEvent ev{};
   ev.kind = AlertKind::Test;
-  ev.priority = 3;
+  ev.priority = r->hasParam("urgent") ? 5 : 3;  // urgent: check the phone breaks through Do Not Disturb
   ev.dests = DEST_ALL;
   ev.windowMin = cfg.windowMin;
   ev.value = live.rateValid ? (float)live.rate : NAN;
   ev.pressure = live.pressure;
-  ev.t = nowEpoch();
-  strlcpy(ev.rule, "Test", sizeof(ev.rule));
+  ev.tempC = live.tempC;
+  ev.humidity = live.humidity;
+  ev.t = timeValid() ? nowEpoch() : 0;
+  strlcpy(ev.rule, ev.priority >= 5 ? "Urgent test" : "Test", sizeof(ev.rule));
   Notify::dispatch(ev);
   sendOk(r);
 }

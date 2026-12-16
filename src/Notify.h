@@ -16,6 +16,8 @@ struct AlertEvent {
   float value;        // rate (mbar/hr) or level (mbar) that triggered it
   float threshold;    // rule threshold (positive)
   float pressure;     // current pressure, mbar
+  float tempC;        // Test: current temperature, NAN if unknown
+  float humidity;     // Test: current humidity, NAN without a humidity sensor
   uint32_t t;         // epoch
   char rule[32];      // rule name (System: short title, e.g. "Started")
   char text[160];     // System: message body

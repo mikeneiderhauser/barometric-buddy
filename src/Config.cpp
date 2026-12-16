@@ -99,6 +99,7 @@ void sanitize() {
   while (cfg.mqttBase.endsWith("/")) cfg.mqttBase.remove(cfg.mqttBase.length() - 1);
   if (cfg.deviceName.isEmpty()) cfg.deviceName = "Pressure Monitor";
   if (cfg.tz.isEmpty()) cfg.tz = "EST5EDT,M3.2.0,M11.1.0";
+  if (cfg.ntpServer.isEmpty()) cfg.ntpServer = "pool.ntp.org";
   if (cfg.sensorType != "bme280" && cfg.sensorType != "aht20_bmp280" && cfg.sensorType != "bmp280")
     cfg.sensorType = "auto";
 }
@@ -267,6 +268,7 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   Lock l(cfgMutex);
   doc["name"] = cfg.deviceName;
   doc["tz"] = cfg.tz;
+  doc["ntp"] = cfg.ntpServer;
   doc["alt"] = cfg.altitudeM;
   doc["tOff"] = cfg.tempOffset;
   doc["hOff"] = cfg.humOffset;
@@ -330,6 +332,7 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
   getStr(o, "name", cfg.deviceName);
   getSecret(o, "adminPass", cfg.adminPass, loading);
   netChanged |= getStr(o, "tz", cfg.tz);
+  netChanged |= getStr(o, "ntp", cfg.ntpServer);
   getNum(o, "alt", cfg.altitudeM);
   getNum(o, "tOff", cfg.tempOffset);
   getNum(o, "hOff", cfg.humOffset);

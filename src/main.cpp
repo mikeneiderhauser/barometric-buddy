@@ -12,6 +12,8 @@
 #include <esp_system.h>
 #include <time.h>
 
+#include <vector>
+
 #include "AlertEngine.h"
 #include "Config.h"
 #include "History.h"
@@ -85,19 +87,49 @@ void sample() {
   if (!isnan(h)) { accH += h; nH++; }
 }
 
-void finishMinute(uint32_t minute) {
-  if (nP == 0) {
-    accP = accT = accH = 0;
-    nP = nT = nH = 0;
-    return;
+// Close the current 1-minute average. Returns false if there were no pressure readings.
+bool takeMinute(HistRec& r, uint32_t t) {
+  bool ok = nP > 0;
+  if (ok) {
+    r.t = t;
+    r.p = accP / nP;
+    r.tc = nT ? accT / nT : NAN;
+    r.rh = nH ? accH / nH : NAN;
   }
-  HistRec r;
-  r.t = minute * 60 + 30;
-  r.p = accP / nP;
-  r.tc = nT ? accT / nT : NAN;
-  r.rh = nH ? accH / nH : NAN;
   accP = accT = accH = 0;
   nP = nT = nH = 0;
+  return ok;
+}
+
+// ---- Before the clock is set (e.g. power back but no internet) ----
+// Minutes are kept against uptime and converted to real times once NTP syncs, so a power cut
+// during an internet outage doesn't leave a gap in the history.
+std::vector<HistRec> preSync;   // r.t = uptime seconds
+uint32_t preMinute = 0;         // uptime minute being accumulated
+
+void finishPreSyncMinute() {
+  HistRec r;
+  if (!takeMinute(r, preMinute * 60 + 30)) return;
+  size_t cap = psramFound() ? 1440 : 360;  // 24 h / 6 h
+  if (preSync.size() >= cap) preSync.erase(preSync.begin());
+  preSync.push_back(r);
+}
+
+void backfillPreSync(uint32_t now) {
+  if (preSync.empty()) return;
+  uint32_t bootEpoch = now - millis() / 1000;
+  for (HistRec& r : preSync) {
+    r.t += bootEpoch;
+    History::add(r);  // ignores anything not newer than what's already stored
+  }
+  Serial.printf("[main] backfilled %u minutes recorded before the clock was set\n", (unsigned)preSync.size());
+  preSync.clear();
+  preSync.shrink_to_fit();
+}
+
+void finishMinute(uint32_t minute) {
+  HistRec r;
+  if (!takeMinute(r, minute * 60 + 30)) return;
 
   History::add(r);
 
@@ -115,11 +147,12 @@ void finishMinute(uint32_t minute) {
 String prevFw;                 // firmware version of the previous boot (NVS), "" if unknown
 bool startupSent = false, warmupSent = false, sensorLostSent = false;
 uint32_t sensorBadSince = 0;
+uint32_t wifiUpMs = 0;
 
 const char* resetReason(bool& abnormal) {
   abnormal = false;
   switch (esp_reset_reason()) {
-    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_POWERON: return "power on or reset button";  // the S3's EN pin reports as power-on
     case ESP_RST_SW: return "restart (settings, update or reboot button)";
     case ESP_RST_EXT: return "reset button";
     case ESP_RST_DEEPSLEEP: return "wake from sleep";
@@ -141,7 +174,9 @@ void rememberFirmware() {
 }
 
 void systemMessages() {
-  if (!startupSent && Net::staConnected()) {
+  // "Started": wait for the clock (so the message and status carry the time), at most 30 s
+  if (!startupSent && Net::staConnected() && !wifiUpMs) wifiUpMs = millis();
+  if (!startupSent && wifiUpMs && Net::staConnected() && (timeValid() || millis() - wifiUpMs > 30000)) {
     startupSent = true;
     bool abnormal;
     const char* why = resetReason(abnormal);
@@ -248,6 +283,7 @@ void loop() {
       History::loadRecent(now);
       History::prune(now, cfg.retentionDays);
       lastPruneDay = now / 86400;
+      backfillPreSync(now);
       currentMinute = now / 60;
       historyLoaded = true;
       Serial.printf("[main] clock synced: %s\n", formatLocalTime(now).c_str());
@@ -267,6 +303,12 @@ void loop() {
     if (now / 86400 != lastPruneDay) {
       lastPruneDay = now / 86400;
       History::prune(now, cfg.retentionDays);
+    }
+  } else if (!historyLoaded) {
+    uint32_t m = millis() / 60000;
+    if (m != preMinute) {
+      finishPreSyncMinute();
+      preMinute = m;
     }
   }
 

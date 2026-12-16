@@ -116,14 +116,19 @@ String ip() {
   return "";
 }
 
+// configTzTime keeps the server name pointers, so the strings must stay alive (static).
+String ntpPrimary;
+
 void applyTimezone() {
   String tz;
   {
     Lock l(cfgMutex);
     tz = cfg.tz;
+    ntpPrimary = cfg.ntpServer;
   }
-  setenv("TZ", tz.c_str(), 1);
-  tzset();
+  configTzTime(tz.c_str(), ntpPrimary.c_str(), "time.google.com", "time.nist.gov");
+  Serial.printf("[net] NTP %s (fallbacks time.google.com, time.nist.gov), TZ %s\n", ntpPrimary.c_str(),
+                tz.c_str());
 }
 
 void requestScan() {
@@ -170,12 +175,7 @@ void begin() {
     Serial.printf("[net] connecting to '%s'\n", ssid.c_str());
   }
 
-  String tz;
-  {
-    Lock l(cfgMutex);
-    tz = cfg.tz;
-  }
-  configTzTime(tz.c_str(), "pool.ntp.org", "time.google.com", "time.nist.gov");
+  applyTimezone();
 }
 
 void loop() {

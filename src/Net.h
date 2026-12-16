@@ -13,7 +13,7 @@ bool apActive();
 String ip();
 String hostname();
 String apSsid();
-void applyTimezone();
+void applyTimezone();  // time zone + NTP servers from cfg (call after a settings change)
 // Wi-Fi scan, run from the main loop; results are cached for the web UI.
 void requestScan();
 bool scanBusy();

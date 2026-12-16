@@ -73,6 +73,10 @@ conventions and reference implementations:
 - Platform is pinned to pioarduino `55.03.38-1`, same as net2rf-led.
 - `DEFAULT_NTFY_TOPIC` build flag pre-fills ntfy on new or factory-reset units
   (currently `your_long_random_topic`).
+- `DEFAULT_NTFY_SYS_TOPIC` (fleet topic for system messages) is set only in the git-ignored
+  `platformio_local.ini` via the `[local] build_flags` hook, so its name stays out of the repo. Mike's
+  machine has one (`pressuremon_fleet_…`); CI/other machines build without it (system messages then go
+  to the alert topic).
 
 ## Architecture
 
@@ -109,7 +113,10 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
   for AlertEngine state; `ConfigStore::setRules` assigns missing or duplicate ids.
 - Rate = least-squares slope in mbar/hr over the rule's window; needs ≥5 points and 80% window coverage.
 - Level rules use sea-level pressure (`cfg.altitudeM`); rate is the same for station or sea level.
-- Times are UTC epoch; history is only recorded once NTP has synced.
+- Times are UTC epoch. Before NTP syncs, `main.cpp` keeps 1-minute records against uptime (`preSync`,
+  24 h cap, 6 h without PSRAM) and backfills them with real times at sync; rate and alerts start then.
+- NTP: `cfg.ntpServer` (default pool.ntp.org) + time.google.com / time.nist.gov fallbacks, applied by
+  `Net::applyTimezone()` (also on settings change). "Started" waits for the clock, max 30 s after Wi-Fi.
 
 ## Open items / ideas (not started)
 
