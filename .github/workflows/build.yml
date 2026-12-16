@@ -105,7 +105,8 @@ jobs:
           {
             echo "## Install"
             echo
-            echo "**New unit:** use the [browser flasher]($pages) (Chrome or Edge), or"
+            echo "**New unit:** follow the [quick start guide](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/quick-start.md):"
+            echo "install with the [browser flasher]($pages) (Chrome or Edge), or"
             echo "\`python -m esptool write-flash 0x0 barobuddy-<board>.factory.bin\`."
             echo
             echo "**Update:** units check for new releases daily and offer them under *System → Firmware update*."
@@ -152,7 +153,9 @@ jobs:
           mkdir -p site
           cp dist/*.factory.bin site/
           sed "s/__VERSION__/${v}/" flasher/manifest.json > site/manifest.json
-          sed "s|__RELEASES_URL__|https://github.com/${GITHUB_REPOSITORY}/releases/latest|" flasher/index.html > site/index.html
+          sed -e "s|__RELEASES_URL__|https://github.com/${GITHUB_REPOSITORY}/releases/latest|" \
+              -e "s|__QUICKSTART_URL__|https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/quick-start.md|" \
+              flasher/index.html > site/index.html
           ls -l site
       - uses: actions/upload-pages-artifact@v5
         with:

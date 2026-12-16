@@ -8,6 +8,8 @@ automation. Units get deployed at other people's houses, so remote recovery (set
 update check) matters.
 
 README.md is the user-facing documentation: wiring, setup, HA, rule format, API. Keep it in sync.
+`docs/quick-start.md` is the short setup guide for whoever installs a unit (linked from the README, the
+flasher page and release notes); keep it short and in step with the UI.
 
 Personal and machine-specific notes (the maintainer's board, serial port, dev-machine quirks,
 preferences) live in **CLAUDE.local.md**, which is git-ignored and loaded alongside this file. Keep
@@ -172,7 +174,12 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
    one ntfy/HA system message per release (NVS `pm/updSeen`) + dashboard banner; Install button →
    `/api/update/install` streams `barobuddy-<FW_ENV>.bin` into `Update`. TLS verified against the IDF CA bundle
    (`x509_crt_bundle`, ~69 KB) on both boards; `-DUPDATE_PINNED_CA` switches to the pinned roots in
-   `src/update_ca.h` (opt-in, for a board short of flash; regenerate from certifi if GitHub changes CA). Untagged builds never offer updates. Install path not tested yet (needs a release).
+   `src/update_ca.h` (opt-in, for a board short of flash; regenerate from certifi if GitHub changes CA). Untagged builds never offer updates. Install tested end to end 2026-12-16 (0.0.9 → v0.1.0).
+   `FwUpdate.cpp` `Get` follows redirects itself with a new `WiFiClientSecure` per hop: the core's client
+   loses the CA bundle after its first connection ("No CA Chain is set"), so HTTPClient's own redirect
+   following fails (downloads redirect to release-assets.githubusercontent.com). The release JSON is read
+   whole (`getString`) before parsing; parsing from the TLS stream gave IncompleteInput. **v0.1.0 has both
+   bugs**: it can't see later releases, so a unit on 0.1.0 needs one USB or browser-flasher install.
 6. Ideas from net2rf-led: boot/reset history list, crash backtrace (`/api/crash`), heap/task stack view.
    (API docs and login lockout done 2026-12-16.) Also from the idea list, not chosen yet: OTA rollback,
    heartbeat/"still alive" message, notification quiet hours.

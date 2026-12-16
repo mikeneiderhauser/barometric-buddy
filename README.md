@@ -4,6 +4,9 @@ Barometric Buddy is a stand-alone barometric pressure monitor. It measures the r
 and alerts when pressure rises or falls faster than a threshold (mbar/hr). No Home Assistant needed,
 but it integrates with HA when one is available.
 
+**Setting up a unit?** Start with the [quick start guide](docs/quick-start.md): wiring, installing from the
+browser, Wi-Fi and phone alerts in about 15 minutes. The rest of this README is the full reference.
+
 - Sensors: **BME280**, or the **AHT20 + BMP280** combo board, or a BMP280 alone (auto-detected)
 - Rate: least-squares slope over a configurable window (default 60 min), in mbar/hr
 - Alerts: a list of rules (rate in mbar/hr, or pressure level), each with its own threshold, window, cooldown, reminders, priority and destinations
@@ -120,6 +123,52 @@ everything: settings, rules, history and the saved location.
 Alerts are a list of rules (up to 12), edited on the Rules tab and stored on the device in
 `config.json`. Each rule has its own state, cooldown and reminders, so a 1 mbar/hr and a 2 mbar/hr rule
 both fire when pressure falls 2 mbar/hr. Use the ntfy priority to make the bigger one louder.
+
+### Choosing thresholds and priority
+
+Two settings are easy to mix up:
+
+- The **threshold** decides **when** a rule fires. For a rate rule it's how fast pressure is changing,
+  in mbar per hour, worked out from the last `win` minutes.
+- The **priority** (1–5, often written P1–P5) decides **how loudly** the message arrives. It doesn't change
+  when or whether the rule fires.
+
+What a rate means (the same bands as the dashboard's 3-hour tendency, divided by 3):
+
+| Rate | Change over 3 h | Usually |
+|---|---|---|
+| under 0.5 mbar/hr | under 1.5 mbar | ordinary weather drift |
+| 0.5–1.2 | 1.5–3.5 | the weather is changing |
+| 1.2–2 | 3.5–6 | a quick change: a strong front, gusty wind |
+| over 2 | over 6 | very rapid, usually a storm |
+
+What the priority does on a phone with the ntfy app (its defaults):
+
+| Priority | On the phone |
+|---|---|
+| 1 | silent, tucked under other notifications |
+| 2 | silent |
+| 3 | normal notification sound |
+| 4 | long vibration, pops up over other apps |
+| 5 | longer vibration, pops up; on Android it can break through Do Not Disturb once you allow ntfy to override it |
+
+An iPhone doesn't let ntfy break through silent mode or a Focus. For an alert that must wake someone on
+an iPhone, also send the rule to Home Assistant and use the companion app's critical alerts
+([guide](docs/home-assistant.md#critical-alerts-on-the-phone)). Discord ignores the priority; the webhook
+and the Home Assistant event carry it as `priority` for your own automations.
+
+A good starting point is two rules per direction:
+
+| Rule | Threshold | Priority | Effect |
+|---|---|---|---|
+| Falling | 1.0 mbar/hr | 3 | a normal notification: worth knowing |
+| Falling fast | 2.0 mbar/hr | 5 | loud, and through Do Not Disturb where allowed |
+
+(plus the same two for rising, if rising pressure matters to you). When pressure falls 2 mbar/hr both fire,
+each with its own cooldown. The defaults on a new unit are simpler: one rule each way at 1.5 mbar/hr,
+priority 5. Watch a few days of the dashboard to see what's normal for the house, then adjust. **Hold**
+(minutes the condition must last) avoids alerts from a single gust or a door slamming; **Remind every**
+repeats an alert that's still active.
 
 Rule types:
 
@@ -363,5 +412,5 @@ src/Led.*            status LED patterns (own task)
 src/WebUI.*          HTTP API, OTA, file browser
 src/Config.*         settings (JSON on LittleFS)
 web/index.html       the web UI (embedded at build time)
-docs/                ntfy, Home Assistant, Discord and webhook guides
+docs/                quick start, ntfy, Home Assistant, Discord and webhook guides
 ```

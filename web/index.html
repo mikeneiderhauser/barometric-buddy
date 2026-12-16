@@ -85,7 +85,20 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <section id="tab-rules" class="hidden">
 <form class="cfg" data-rules autocomplete="off">
 <fieldset><legend>Alert rules</legend>
- <p class="sub" style="margin-top:0">Each rule alerts on its own. Add as many as you need (up to 12), for example a 1 mbar/hr heads-up and a 2 mbar/hr urgent alert.</p>
+ <p class="sub" style="margin-top:0">Each rule alerts on its own (up to 12). Two settings do most of the work:
+  the <b>threshold</b> decides <i>when</i> a rule fires, and the <b>priority</b> decides <i>how loudly</i> the
+  phone tells you (ntfy). A common setup is two rules per direction: a heads-up at about 1 mbar/hr with
+  priority 3 (normal) and an urgent one at 2 mbar/hr with priority 5. When pressure falls 2 mbar/hr both fire.</p>
+ <details class="sub" style="margin:0 0 8px"><summary>What the numbers mean</summary>
+  <p style="margin:6px 0"><b>Rate (mbar/hr)</b>, worked out from the last <i>window</i> minutes: under 0.5 is ordinary
+  weather drift; 0.5&ndash;1.2 means the weather is changing; 1.2&ndash;2 is a quick change (a strong front, gusty
+  wind); over 2 is very rapid, usually a storm. The default rules alert at 1.5.</p>
+  <p style="margin:6px 0"><b>Priority</b> on the phone (ntfy app defaults): 1 and 2 arrive silently; 3 makes the normal
+  notification sound; 4 adds a long vibration and pops up over other apps; 5 vibrates longer still and, on
+  Android, can break through Do Not Disturb if you allow ntfy to override it (phone settings &rarr; ntfy). An
+  iPhone won't let ntfy break through silent mode; use Home Assistant's critical alerts for that. Press
+  <b>Send urgent test</b> (Connections) to hear a priority 5 alert. Other destinations get the priority in
+  their message data (Home Assistant: the event's <code>priority</code> attribute).</p></details>
  <div id="rules"></div>
  <div class="actions" style="margin-top:8px"><button type="button" class="btn sec" id="addrate">+ Rate rule</button><button type="button" class="btn sec" id="addlevel">+ Pressure level rule</button><button type="button" class="btn sec" id="addtemp">+ Temperature rule</button><button type="button" class="btn sec" id="addhum">+ Humidity rule</button></div>
  <fieldset style="margin-top:14px"><legend>Daily summary</legend>
@@ -355,7 +368,7 @@ function ruleHtml(r){const lvl=r.type!='rate',t=RT[r.type]||RT.rate;
  '<div><label title="The condition must last this long before the rule alerts">Hold (min, 0=off)</label><input type="number" class="r-hold" min="0" max="720" value="'+(r.hold??0)+'"></div>'+
  '<div><label>Cooldown (min)</label><input type="number" class="r-cool" min="0" max="1440" value="'+(r.cool??60)+'"></div>'+
  '<div><label>Remind every (min, 0=off)</label><input type="number" class="r-rep" min="0" max="1440" value="'+(r.rep??0)+'"></div>'+
- '<div><label>ntfy priority</label><select class="r-pri">'+[[1,'1 min'],[2,'2 low'],[3,'3 default'],[4,'4 high'],[5,'5 max / urgent']].map(p=>'<option value="'+p[0]+'"'+((r.pri??4)==p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
+ '<div><label title="How loudly ntfy notifies on the phone. It doesn\'t change when the rule fires.">Priority (how loud)</label><select class="r-pri">'+[[1,'1 \u00b7 silent, tucked away'],[2,'2 \u00b7 silent'],[3,'3 \u00b7 normal sound'],[4,'4 \u00b7 loud, pops up'],[5,'5 \u00b7 urgent, can break Do Not Disturb']].map(p=>'<option value="'+p[0]+'"'+((r.pri??4)==p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
  '</div><div class="rgrid"><div class="dests" style="grid-column:1/-1"><label style="display:inline;color:var(--mut);font-size:12px;margin-right:8px">Send to</label>'+
  DESTS.map(d=>'<label><input type="checkbox" class="r-to" value="'+d[0]+'"'+(!r.to||r.to.includes(d[0])?' checked':'')+'>'+d[1]+'</label>').join('')+
  '<label><input type="checkbox" class="r-nclr"'+(r.nclr!==false?' checked':'')+'>Notify when cleared</label>'+

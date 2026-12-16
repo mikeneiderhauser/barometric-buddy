@@ -64,7 +64,8 @@ ntfy has no separate "critical" flag; whether priority 5 gets through Do Not Dis
   If an alert must wake someone on an iPhone, send that rule to Home Assistant as well and use the
   companion app's critical notifications (see [Home Assistant](home-assistant.md#critical-alerts-on-the-phone)).
 
-A common setup: a 1 mbar/hr rule at priority 3 and a 2 mbar/hr rule at priority 5.
+A common setup: a 1 mbar/hr rule at priority 3 and a 2 mbar/hr rule at priority 5. The README's
+[Choosing thresholds and priority](../README.md#choosing-thresholds-and-priority) explains the numbers.
 
 ## System messages and the fleet topic
 
