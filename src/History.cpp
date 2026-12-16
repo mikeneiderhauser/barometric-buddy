@@ -1,5 +1,7 @@
 #include "History.h"
 
+#include "Calc.h"
+
 #include <LittleFS.h>
 #include <esp_task_wdt.h>
 
@@ -197,26 +199,13 @@ bool computeRate(uint32_t now, uint16_t windowMin, float& rate) {
   const HistRec& newest = at(cnt - 1);
   if (now - newest.t > 5 * 60) return false;  // stale
 
-  double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-  uint32_t oldestT = newest.t;
+  Calc::RateFit fit(now);
   for (size_t i = cnt; i-- > 0;) {
     const HistRec& r = at(i);
     if (r.t < cutoff) break;
-    double x = ((double)r.t - (double)now) / 3600.0;  // hours, relative to now
-    double y = r.p;
-    n += 1;
-    sx += x;
-    sy += y;
-    sxx += x * x;
-    sxy += x * y;
-    oldestT = r.t;
+    fit.add(r.t, r.p);
   }
-  // Need at least 80% of the window covered and a handful of points
-  if (n < 5 || (newest.t - oldestT) < (uint32_t)windowMin * 60 * 8 / 10) return false;
-  double denom = n * sxx - sx * sx;
-  if (denom <= 0) return false;
-  rate = (float)((n * sxy - sx * sy) / denom);  // mbar per hour
-  return true;
+  return fit.result(windowMin, rate);  // needs 5 points over 80% of the window
 }
 
 Stats stats(uint32_t fromT, uint32_t toT) {

@@ -14,7 +14,8 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
 - Compiles cleanly (`-Wall -Wextra`, no warnings in `src/`). **First local build 2026-12-16** (S3 env)
   with status LED, CSV export and ntfy system messages: 1.387 MB flash (44% of the 3 MB slot), 16% RAM, against the registry versions
   (AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1, ArduinoJson 7.4.3, PubSubClient 2.8, BME280 lib 2.3.0) with
-  no API changes needed. `esp32dev` not compiled yet (1.5 MB slot).
+  no API changes needed. `esp32dev` first compiled 2026-12-16: 95.2% of its 1.5 MB slot (~76 KB free),
+  so new features hit that limit first.
 - **Flashed and booting on Mike's S3 (2026-12-16):** PSRAM ring, BME280 @0x76, LED driver, setup AP and
   Wi-Fi scan confirmed over serial. Not yet tested: joining Wi-Fi, NTP, history/rate, rules, each notifier,
   LED patterns (RGB solder bridge still open), CSV export, OTA.
@@ -24,6 +25,18 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
   An N8R2 would boot-loop with the OPI PSRAM setting (README "Other boards" has the changes).
 - Test board: ESP32-S3 with a **BME280** on I2C GPIO 8/9 (the same sensor as the old ESPHome unit,
   address 0x76). Also on hand: AHT20 + BMP280 combo board. BMP280-only is supported too.
+
+## Tests
+
+- `test/test_rules`: Unity tests for `src/RuleLogic.h` (fake clock). `test/test_calc`: `src/Calc.h`
+  (sea level, `RateFit` least squares used by `History::computeRate`, tendency words used by the daily
+  summary). Keep that logic in those plain-C++ headers and add a test for each behaviour change.
+- On the board: `pio test -e esp32s3-n16r8 --upload-port COM6 --test-port COM6` (uploads a test image;
+  re-flash the firmware afterwards). 30 tests passed 2026-12-16.
+- `tools/device_test.py <ip> [--sim] [--auth PASS]`: HTTP checks against a running unit. Default is
+  read-only plus guard checks (foreign Host, missing X-PM, bad /api/sim input). Run it after flashing.
+- `pio test -e native` needs gcc; Mike's machine has none (installing MinGW would allow it). CI should run
+  the native env.
 
 ## Hardware
 
@@ -63,7 +76,7 @@ Targets (`platformio.ini`; shared settings in `[env]` / `[common]`):
 - Board settings live in `[s3]` / `[classic]` (envs use `extends`).
 - `esp32dev`: classic ESP32 devkit (the old ESPHome unit's board), 4 MB flash, no PSRAM, I2C on GPIO 21/22,
   `partitions_4mb.csv`. **Don't build it unless Mike asks, or as part of pushing to GitHub** (CI should build
-  both envs then). It has never been compiled; expect the 1.5 MB app slot to be the tight spot.
+  both envs then). Compiles (2026-12-16) at 95.2% of the 1.5 MB app slot; never flashed to a board.
 - Per-board build flags: `I2C_SDA_PIN`, `I2C_SCL_PIN`, `BOARD_MODEL` (HA device model), `FW_ENV`
   (shown in the UI). OTA rejects an image whose header chip id doesn't match the running chip.
 
@@ -91,8 +104,8 @@ conventions and reference implementations:
 | `main.cpp` | setup/loop; samples every 10 s, 1-minute averages → History → AlertEngine → MQTT state |
 | `Sensors.*` | detect + read BME280 / AHT20+BMP280 / BMP280 (chip ID 0x60 vs 0x58 tells BME from BMP) |
 | `History.*` | 48 h RAM ring (PSRAM; 24 h in heap without PSRAM) + per-UTC-day files `/h/<day>.bin` on LittleFS; least-squares rate |
-| `AlertEngine.*` | per-rule state machine (hysteresis, cooldown, reminders, cleared messages) |
-| `Notify.*` | FreeRTOS task + queue sending ntfy (JSON publish), Discord, webhook with retries (no retry on 4xx except 429). `AlertKind::System` = ntfy-only device messages (`Notify::system`), triggered from `main.cpp` `systemMessages()`: startup/update (last fw in NVS `pm/fw`), warm-up done, sensor lost/back |
+| `AlertEngine.*` | runs the rules each minute; the state machine itself (hysteresis, hold, cooldown, reminders, cleared) is plain C++ in `RuleLogic.h`, unit-tested in `test/test_rules`. Also the rule simulation (`simStart`/`simStop`, `/api/sim`): fake inputs for the rules only, events flagged `simulated` ("[SIM]" titles), rule state reset at start/end, expires (≤ 120 min) |
+| `Notify.*` | FreeRTOS task + queue sending ntfy (JSON publish), Discord, webhook with retries (no retry on 4xx except 429). `AlertKind::System` = device messages (`Notify::system`) to ntfy (system topic) and HA (event type `system`, published 5 s after discovery so the entity exists), triggered from `main.cpp` `systemMessages()`: startup/update (last fw in NVS `pm/fw`), warm-up done, sensor lost/back |
 | `MqttHA.*` | PubSubClient; HA discovery, retained state JSON, event entity; **main loop only** |
 | `Led.*` | status LED task (WS2812 via `rgbLedWrite`, or PWM); state priority OTA > alert > sensor fault > approaching > AP > connecting > normal; reads AlertEngine's lock-free LED summary |
 | `Net.*` | Wi-Fi scan runs in the main loop with cached results (`Net::requestScan`/`scanJson`); AP mode is always AP+STA so scanning doesn't switch modes. STA + fallback AP `BarometricBuddy-<id>` with captive DNS, mDNS `barobuddy-<id>.local`, NTP |
@@ -153,8 +166,10 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
 2. **Multiple units on one LAN**: peers list done (2026-12-16, `Peers.*`). Still optional: dedupe
    alerts (lowest online device id sends a combined alert, others suppress while it's alive), like
    net2rf-led's lowest-id election.
-3. GitHub Actions workflow building both envs (`esp32s3-n16r8`, `esp32dev`) and attaching the `firmware.bin` / `firmware.factory.bin` of each to releases. First compile of `esp32dev` happens here
-   unless Mike asks earlier.
+3. GitHub: remote `origin` = github.com/mikeneiderhauser/barometirc-buddy (repo name as created, with the
+   typo). `.github/workflows/build.yml`: native unit tests, both envs, release with
+   `barobuddy-<env>.bin` / `.factory.bin` on `v*` tags. Not run yet as of 2026-12-16 (native test env
+   untested anywhere).
 4. Web flasher page (like net2rf-led `flasher/`, ESP Web Tools manifest) for flashing units from a browser.
 5. **Firmware update check** once releases are on GitHub (Mike wants periodic checks). net2rf-led does it
    in the browser (GitHub releases API → `POST /api/update/latest`, then the browser fetches the bin and
@@ -163,8 +178,7 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
 6. Ideas from net2rf-led: boot/reset history list, crash backtrace (`/api/crash`), heap/task stack view.
    (API docs and login lockout done 2026-12-16.) Also from the idea list, not chosen yet: OTA rollback,
    heartbeat/"still alive" message, notification quiet hours.
-7. Optional: Pushover destination, CA-bundle TLS verification,
-   3D-printed enclosure (two chambers: board pocket + vented sensor chamber; the S3 devkit has no mounting holes).
+7. Optional: Pushover destination, CA-bundle TLS verification.
 
 ## Notes on Mike's preferences
 - Cheap BOM for a handful of units, mounted in 3D-printed enclosures.

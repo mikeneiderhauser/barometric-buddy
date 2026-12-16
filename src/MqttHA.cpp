@@ -18,6 +18,7 @@ volatile bool needReconfig = true;
 volatile bool isConnected = false;
 bool discoveryPending = false;
 bool statePending = false;
+uint32_t discoveryAtMs = 0;  // events wait a few seconds after discovery so HA has the event entity
 uint32_t lastAttempt = 0;
 uint32_t retryMs = 15000;  // reconnect backoff: 15 s doubling to 5 min (connect blocks the loop)
 
@@ -135,6 +136,7 @@ void publishDiscovery() {
   types.add("below");
   types.add("cleared");
   types.add("test");
+  types.add("system");  // device messages: started / updated, warm-up done, sensor lost / back
   addDevice(d);
   publishJson(prefix + "/event/" MQTT_PREFIX "_" + deviceId + "/alert_event/config", d, true);
   Serial.println("[mqtt] discovery published");
@@ -238,6 +240,7 @@ void loop() {
   if (discoveryPending) {
     discoveryPending = false;
     publishDiscovery();
+    discoveryAtMs = millis();
     statePending = true;
   }
 
@@ -261,6 +264,9 @@ void loop() {
   }
 
   AlertEvent ev;
+  // Right after (re)connecting, give HA time to create the entities: the startup message is queued
+  // before MQTT connects and would otherwise be published before the event entity exists.
+  if (discoveryAtMs && millis() - discoveryAtMs < 5000) return;
   while (xQueueReceive(evq, &ev, 0) == pdTRUE) {
     JsonDocument d;
     d["event_type"] = Notify::eventType(ev);
@@ -268,6 +274,7 @@ void loop() {
     d["rule_type"] = !ev.isLevel ? "rate" : (ev.metric == 1 ? "temp" : (ev.metric == 2 ? "hum" : "level"));
     d["priority"] = ev.priority;  // ntfy-style 1..5; the HA blueprint uses it for critical alerts
     d["reminder"] = ev.kind == AlertKind::Reminder;
+    d["simulated"] = ev.simulated;
     d["value"] = ev.value;
     d["threshold"] = ev.threshold;
     d["pressure"] = ev.pressure;

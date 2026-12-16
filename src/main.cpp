@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "AlertEngine.h"
+#include "Calc.h"
 #include "Config.h"
 #include "Geo.h"
 #include "History.h"
@@ -60,10 +61,7 @@ uint32_t lastFlushMs = 0;
 uint32_t lastPruneDay = 0;
 uint32_t bootBtnDownMs = 0;
 
-float seaLevelFrom(float p, float altM) {
-  if (isnan(p) || altM == 0) return p;
-  return p / powf(1.0f - altM / 44330.0f, 5.255f);
-}
+float seaLevelFrom(float p, float altM) { return Calc::seaLevel(p, altM); }
 
 void sample() {
   float p, t, h;
@@ -252,7 +250,9 @@ void dailySummary(uint32_t now) {
   float r3;
   if (History::computeRate(now, 180, r3)) {
     float d = r3 * 3;
-    txt += " 3 h: " + String(fabsf(d) < 0.1f ? "steady" : (d > 0 ? "rising " : "falling ") + String(fabsf(d), 1) + " mbar") + ".";
+    txt += " 3 h: " + String(Calc::tendency(d));
+    if (fabsf(d) >= 0.1f) txt += String(" (") + (d > 0 ? "+" : "-") + String(fabsf(d), 1) + " mbar)";
+    txt += ".";
   }
   if (!isnan(s.tMin)) {
     char b[80];
@@ -332,6 +332,7 @@ void loop() {
   MqttHA::loop();
   Geo::loop();
   Peers::loop();
+  AlertEngine::loop();
   checkBootButton();
   systemMessages();
 

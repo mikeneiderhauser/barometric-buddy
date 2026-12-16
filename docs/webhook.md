@@ -39,6 +39,7 @@ own script), the device can POST each alert as JSON to a URL you choose. It gets
 |---|---|
 | `device`, `id` | device name and its 6-character id (from the MAC address) |
 | `event` | `rising`, `falling` (rate rules), `above`, `below` (level, temp, hum rules), `cleared`, `test`, `summary` (daily summary; the text is in `message`) |
+| `simulated` | true when caused by the rule simulation (title starts with `[SIM]`) |
 | `rule`, `rule_type` | rule name; `rate`, `level` (pressure), `temp` or `hum` |
 | `value` | rate rules: rate in mbar/hr (negative = falling). Level rules: sea-level pressure in mbar |
 | `threshold` | the rule's threshold (mbar/hr for rate rules, mbar for level rules) |

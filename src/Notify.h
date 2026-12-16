@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
-// System: device messages (startup, warm-up, sensor problems), ntfy only, to the system topic.
+// System: device messages (startup, warm-up, sensor problems): ntfy system topic and the HA event entity.
 enum class AlertKind : uint8_t { Alert, Reminder, Cleared, Test, System, Summary };
 
 // Plain data so it can travel through FreeRTOS queues.
@@ -13,6 +13,7 @@ struct AlertEvent {
   uint8_t priority;   // ntfy priority 1..5
   uint8_t dests;      // DEST_* bit mask (Config.h)
   uint8_t ruleId;     // 0 for tests
+  bool simulated;     // caused by the simulation (POST /api/sim): "[SIM]" in titles
   uint16_t windowMin;
   float value;        // rate (mbar/hr) or level (mbar) that triggered it
   float threshold;    // rule threshold (positive)

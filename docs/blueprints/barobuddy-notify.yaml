@@ -1,7 +1,8 @@
 blueprint:
   name: Barometric Buddy alerts as Home Assistant notifications
   description: >
-    Shows a Barometric Buddy's alerts, and optionally its test and "cleared" messages, as Home Assistant
+    Shows a Barometric Buddy's alerts, and optionally its test, "cleared" and system messages (started,
+    firmware updated, sensor lost / back), as Home Assistant
     notifications (the bell in the sidebar). Each rule keeps one notification: a new alert or its
     "cleared" message replaces the previous one instead of piling up.
   domain: automation
@@ -17,6 +18,12 @@ blueprint:
     include_tests:
       name: Show test notifications
       description: The "Send test notification" button on the device fires a test event.
+      default: true
+      selector:
+        boolean: {}
+    include_system:
+      name: Show system messages
+      description: Started / firmware updated, warm-up done, sensor lost / back.
       default: true
       selector:
         boolean: {}
@@ -37,6 +44,7 @@ triggers:
 variables:
   include_tests: !input include_tests
   include_cleared: !input include_cleared
+  include_system: !input include_system
   etype: "{{ trigger.to_state.attributes.event_type | default('') }}"
   # one notification per device and rule, so updates replace it
   note_id: >
@@ -51,7 +59,8 @@ conditions:
          and trigger.from_state.state not in ['unavailable', 'unknown']
          and trigger.to_state.state not in ['unavailable', 'unknown'] }}
   - condition: template
-    value_template: "{{ etype != 'test' or include_tests }}"
+    value_template: >
+      {{ (etype != 'test' or include_tests) and (etype != 'system' or include_system) }}
 
 actions:
   - if:

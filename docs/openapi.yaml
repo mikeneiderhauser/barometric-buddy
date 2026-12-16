@@ -213,6 +213,33 @@ paths:
         - { $ref: "#/components/parameters/XPM" }
         - { name: urgent, in: query, description: "Any value: priority 5 test (checks Do Not Disturb override)", schema: { type: string } }
       responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /api/sim:
+    post:
+      summary: Rule simulation (testing)
+      description: >
+        The given values replace the readings the alert rules see, for `minutes`; omitted ones stay
+        real. Not written to history, charts or HA sensor values. Notifications it causes are real,
+        with "[SIM]" in the title and `simulated: true` in webhook / HA event payloads. Rule timers
+        reset when it starts and when it ends. Current state is `sim` in `/api/status`.
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pressure: { type: number, minimum: 800, maximum: 1100, description: "Sea-level pressure, mbar (level rules)" }
+                rate: { type: number, minimum: -50, maximum: 50, description: "mbar/hr, used by every rate rule" }
+                temp: { type: number, minimum: -40, maximum: 85, description: "°C" }
+                humidity: { type: number, minimum: 0, maximum: 100 }
+                minutes: { type: integer, minimum: 1, maximum: 120, default: 30 }
+                "off": { type: boolean, description: "true: stop the simulation" }
+            example: { rate: -2.5, minutes: 10 }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "400": { description: No value given or out of range }
   /api/geo:
     post:
       summary: Look up the location now

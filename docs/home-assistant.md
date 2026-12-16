@@ -67,13 +67,16 @@ says `home assistant queued` once it's published).
 
 The event fires for every rule that has **Home Assistant** ticked in its destinations, and for the test
 button. Event types: `rising`, `falling` (rate rules), `above`, `below` (level, temperature, humidity
-rules), `cleared`, `test`. Each event carries `rule`, `rule_type`, `value`, `threshold`, `priority`
-(1–5), `pressure`, `temperature`, `humidity`, `title` and `message`.
+rules), `cleared`, `test`, and `system` for device messages (started / firmware updated, warm-up done,
+sensor lost / back). System events are sent whenever MQTT is on, independent of the ntfy system-message
+setting. Each event carries `rule`, `rule_type`, `value`, `threshold`, `priority`
+(1–5), `pressure`, `temperature`, `humidity`, `simulated` (true for the rule simulation, whose titles
+start with `[SIM]`), `title` and `message`.
 
 #### Easiest: the blueprint
 
-[`docs/blueprints/barobuddy-notify.yaml`](blueprints/barobuddy-notify.yaml) shows alerts, tests and
-"cleared" messages as Home Assistant notifications (the bell in the sidebar). Each rule keeps one
+[`docs/blueprints/barobuddy-notify.yaml`](blueprints/barobuddy-notify.yaml) shows alerts, tests,
+"cleared" and system messages as Home Assistant notifications (the bell in the sidebar). Each rule keeps one
 notification, so a new alert or its "cleared" message replaces the last one. Once the repository is on
 GitHub, import it from Settings → Automations & scenes → Blueprints → Import blueprint with the file's
 URL. Until then, copy it to `/config/blueprints/automation/barobuddy/barobuddy-notify.yaml` on the HA

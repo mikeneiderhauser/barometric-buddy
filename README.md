@@ -47,6 +47,11 @@ folder. The device refuses an image built for the other chip.
 The tooling follows net2rf-led: `tools/version.py` (version from `git describe`), `tools/embed_ui.py`
 (gzips `web/index.html` into `src/web_ui.h`, so edit the HTML file, not the header), `tools/merge_factory.py`.
 
+**Releases:** GitHub Actions (`.github/workflows/build.yml`) runs the unit tests and builds both boards on
+every push. Pushing a tag such as `v0.2.0` also creates a GitHub release with `barobuddy-<env>.bin` (web
+update) and `barobuddy-<env>.factory.bin` (first USB flash) for each board.
+
+
 ### Notifications start off
 Every build ships with **no notification destination configured**: ntfy is off with no topic, and Home
 Assistant, Discord and the webhook are off too. A new or factory-reset unit sends nothing until someone sets
@@ -150,6 +155,24 @@ Stored format (also what `GET/POST /api/config` uses under `"rules"`):
 
 A fresh unit starts with two rules: rising and falling at 1.5 mbar/hr over 60 minutes, priority 5.
 
+### Testing rules (simulation)
+
+System → **Rule simulation** lets you check rules end to end without waiting for the weather. Enter any of
+sea-level pressure, rate (applies to every rate rule), temperature and humidity, and a duration (1–120
+minutes). The rules see those values instead of the real ones; hold times, cooldowns, reminders and
+"cleared" messages all work as usual, and notifications really go out, with **[SIM]** at the start of the
+title (`"simulated": true` in webhook and HA event payloads). History, charts, CSV and the Home Assistant
+sensor values keep the real readings; HA's alert binary sensors do follow simulated alerts. A red banner
+shows while it runs. It ends by itself, on **Stop**, or at a reboot. When it ends, rules it set off send a
+"[SIM] … cleared" message, and rule timers are reset at the start and the end, so a test doesn't hold back
+a real alert. Same thing by API:
+
+```sh
+curl -X POST -H "X-PM: 1" -H "Content-Type: application/json" http://<ip>/api/sim \
+  -d '{"rate":-2.5,"minutes":10}'
+curl -X POST -H "X-PM: 1" -H "Content-Type: application/json" http://<ip>/api/sim -d '{"off":true}'
+```
+
 ### Daily summary
 
 Rules tab → Daily summary sends one quiet message a day at the hour you pick (local time): the 24-hour
@@ -243,6 +266,7 @@ the alert topic. Titles include the device id:
 | POST | `/api/file/delete?path=/h/<day>.bin` | yes | delete a history day file (only those) |
 | POST | `/api/reboot`, `/api/clear-history`, `/api/factory-reset` | yes | |
 | POST | `/update` | yes | firmware upload (multipart) |
+| POST | `/api/sim` | yes | rule simulation: `{"pressure","rate","temp","humidity","minutes"}` (any of the first four) or `{"off":true}` |
 | GET | `/api/peers` | no | this unit and the other units heard on the network |
 | GET | `/api/docs`, `/api/openapi.yaml` | no | API reference: Swagger UI (loads from unpkg.com, so the browser needs internet) over the [OpenAPI file](docs/openapi.yaml) |
 
@@ -270,6 +294,28 @@ endpoint.
 
 **Settings backup:** System → Settings backup downloads `/config.json`; **Restore** posts it back to
 `/api/config` and reboots. It also works to copy settings to another unit (the Wi-Fi settings come along).
+
+## Tests
+
+**Unit tests** cover the rule state machine (thresholds, hysteresis, hold time, cooldown, reminders,
+"cleared" messages; `test/test_rules`) and the pressure maths (sea-level pressure, rate fit, tendency words;
+`test/test_calc`). They run on a PC with gcc, or on the board itself:
+
+```sh
+pio test -e native                                   # PC (needs gcc / MinGW)
+pio test -e esp32s3-n16r8 --upload-port COM6         # on the board; flash the firmware again afterwards
+```
+
+**Device test**: `tools/device_test.py` checks a running unit over HTTP (Python 3, no packages):
+
+```sh
+python tools/device_test.py 192.168.1.50                 # read-only: endpoints, data, and that the
+                                                         # request guards refuse what they should
+python tools/device_test.py 192.168.1.50 --sim           # + a rule simulation (sends [SIM] notifications)
+python tools/device_test.py 192.168.1.50 --auth <pass>   # + admin password and the login lockout
+```
+
+The default run changes nothing on the device.
 
 ## Other boards
 

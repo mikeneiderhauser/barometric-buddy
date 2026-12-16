@@ -151,6 +151,7 @@ void task(void*) {
       d["humidity_pct"] = ev.humidity;
       d["priority"] = ev.priority;
       d["reminder"] = ev.kind == AlertKind::Reminder;
+      d["simulated"] = ev.simulated;
       d["window_min"] = ev.windowMin;
       d["time"] = ev.t;
       d["title"] = title;
@@ -187,14 +188,15 @@ void system(const char* title, const String& text, uint8_t priority, const char*
   AlertEvent ev{};
   ev.kind = AlertKind::System;
   ev.priority = priority < 1 ? 1 : (priority > 5 ? 5 : priority);
-  ev.dests = DEST_NTFY;
-  ev.value = ev.threshold = ev.pressure = NAN;
+  ev.dests = DEST_NTFY | DEST_HA;  // ntfy (if system messages are on) and the HA event entity
+  ev.value = ev.threshold = ev.pressure = ev.tempC = ev.humidity = NAN;
   ev.t = timeValid() ? nowEpoch() : 0;
   strlcpy(ev.rule, title, sizeof(ev.rule));
   strlcpy(ev.text, text.c_str(), sizeof(ev.text));
   strlcpy(ev.tag, tag ? tag : "", sizeof(ev.tag));
   Serial.printf("[notify] system: %s: %s\n", ev.rule, ev.text);
   if (queue && xQueueSend(queue, &ev, 0) != pdTRUE) Serial.println("[notify] queue full, dropped system message");
+  MqttHA::queueEvent(ev);  // HA event "system" (kept until MQTT connects)
 }
 
 void summary(const String& text) {
@@ -228,7 +230,8 @@ const char* eventType(const AlertEvent& ev) {
   return ev.dir > 0 ? "rising" : "falling";
 }
 
-String title(const AlertEvent& ev, const String& name) {
+String title(const AlertEvent& ev, const String& deviceName) {
+  const String name = ev.simulated ? "[SIM] " + deviceName : deviceName;
   switch (ev.kind) {
     case AlertKind::Test:
       return name + (ev.priority >= 5 ? ": urgent test notification" : ": test notification");

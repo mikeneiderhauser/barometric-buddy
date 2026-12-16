@@ -218,6 +218,7 @@ void handleStatus(AsyncWebServerRequest* r) {
     if (timeValid() && History::computeRate(nowEpoch(), 180, r3)) putNum(d, "tend3h", r3 * 3, 2);
   }
   d["active"] = AlertEngine::activeNames();
+  AlertEngine::simJson(d["sim"].to<JsonObject>());
   AlertEngine::rulesJson(d["rules"].to<JsonArray>());
   d["mqtt"] = MqttHA::status();
   d["notify"] = Notify::status();
@@ -525,6 +526,41 @@ void handleTest(AsyncWebServerRequest* r) {
   sendOk(r);
 }
 
+// Simulation for testing rules: {"pressure":980,"rate":-2.5,"temp":1,"humidity":80,"minutes":30}
+// (any subset; pressure = sea-level pressure for level rules), or {"off":true}.
+void handleSim(AsyncWebServerRequest* r) {
+  if (!guard(r, true)) return;
+  JsonDocument d;
+  const char* body = static_cast<const char*>(r->_tempObject);
+  if (!body || deserializeJson(d, body)) {
+    r->send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+    return;
+  }
+  if (d["off"] | false) {
+    AlertEngine::simStop();
+    sendOk(r);
+    return;
+  }
+  auto val = [&](const char* k, float lo, float hi, bool& bad) {
+    if (!d[k].is<float>()) return (float)NAN;
+    float v = d[k];
+    if (isnan(v) || v < lo || v > hi) bad = true;
+    return v;
+  };
+  bool bad = false;
+  float p = val("pressure", 800, 1100, bad), rate = val("rate", -50, 50, bad), t = val("temp", -40, 85, bad),
+        h = val("humidity", 0, 100, bad);
+  int minutes = d["minutes"] | 30;
+  if (bad || minutes < 1 || minutes > 120 || (isnan(p) && isnan(rate) && isnan(t) && isnan(h))) {
+    r->send(400, "application/json",
+            "{\"ok\":false,\"error\":\"give pressure (800-1100), rate (-50..50), temp (-40..85) or humidity "
+            "(0-100), and minutes 1-120\"}");
+    return;
+  }
+  AlertEngine::simStart(p, rate, t, h, (uint16_t)minutes);
+  sendOk(r);
+}
+
 bool isOurHost(AsyncWebServerRequest* r) {
   String h = r->host();
   return h == Net::ip() || h == WiFi.softAPIP().toString() || h.startsWith(Net::hostname());
@@ -576,6 +612,7 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
   server.on("/api/file", HTTP_GET, handleFile);
   server.on("/api/file/delete", HTTP_POST, handleFileDelete);
   server.on("/api/test", HTTP_POST, handleTest);
+  server.on("/api/sim", HTTP_POST, handleSim, nullptr, collectBody);
   server.on("/api/geo", HTTP_POST, [](AsyncWebServerRequest* r) {
     if (!guard(r, true)) return;
     Geo::requestLookup();

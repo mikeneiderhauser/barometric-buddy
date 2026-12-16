@@ -1,2 +1,2 @@
-* text=auto eol=lf
-*.bin binary
+*.stl binary
+*.png binary
