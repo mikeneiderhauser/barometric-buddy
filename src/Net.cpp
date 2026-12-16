@@ -7,6 +7,9 @@
 #include "Config.h"
 #include "Shared.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace {
 DNSServer dns;
 const IPAddress AP_IP(192, 168, 4, 1);
@@ -19,15 +22,75 @@ uint32_t lastRetry = 0;
 String host;
 String ssid, pw;
 
+// ---- Wi-Fi scan (main loop only; results cached under scanMutex) ----
+struct ScanEntry {
+  String ssid;
+  int32_t rssi;
+  bool open;
+};
+std::vector<ScanEntry> networks;
+SemaphoreHandle_t scanMutex = nullptr;
+volatile bool scanRequested = false;
+volatile bool scanning = false;
+uint32_t lastScanDoneMs = 0;   // 0 = never
+uint32_t lastScanTryMs = 0;
+uint8_t scanRetries = 0;
+
+void scanLoop() {
+  if (scanning) {
+    int16_t n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return;
+    scanning = false;
+    if (n < 0) {  // failed or timed out: try again shortly
+      if (scanRetries++ < 3) scanRequested = true;
+      Serial.println("[net] scan failed");
+      return;
+    }
+    std::vector<ScanEntry> found;
+    for (int i = 0; i < n; i++) {
+      String s = WiFi.SSID(i);
+      if (s.isEmpty()) continue;
+      int32_t r = WiFi.RSSI(i);
+      bool open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+      auto it = std::find_if(found.begin(), found.end(), [&](const ScanEntry& x) { return x.ssid == s; });
+      if (it == found.end()) found.push_back({s, r, open});
+      else if (r > it->rssi) it->rssi = r;  // same network on several APs: keep the strongest
+    }
+    WiFi.scanDelete();
+    std::sort(found.begin(), found.end(), [](const ScanEntry& a, const ScanEntry& b) { return a.rssi > b.rssi; });
+    {
+      Lock l(scanMutex);
+      networks.swap(found);
+    }
+    lastScanDoneMs = millis();
+    if (!lastScanDoneMs) lastScanDoneMs = 1;
+    scanRetries = 0;
+    Serial.printf("[net] scan: %u networks\n", (unsigned)networks.size());
+    return;
+  }
+  if (!scanRequested || millis() - lastScanTryMs < 2000) return;
+  scanRequested = false;
+  lastScanTryMs = millis();
+  int16_t r = WiFi.scanNetworks(true);  // async; AP stays up (mode is AP+STA while the AP is on)
+  if (r == WIFI_SCAN_RUNNING) {
+    scanning = true;
+  } else {
+    Serial.printf("[net] scan start failed (%d)\n", r);
+    if (scanRetries++ < 3) scanRequested = true;
+  }
+}
+
 void startAP() {
   if (apOn) return;
-  WiFi.mode(haveSsid ? WIFI_AP_STA : WIFI_AP);
+  // Always AP+STA: scanning needs the station interface, and switching modes later drops phones off the AP
+  WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
   WiFi.softAP(Net::apSsid().c_str());
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   dns.start(53, "*", AP_IP);
   apOn = true;
   Serial.printf("[net] setup AP '%s' at http://192.168.4.1\n", Net::apSsid().c_str());
+  scanRequested = true;  // have the network list ready when someone opens the setup page
 }
 
 void stopAP() {
@@ -63,7 +126,28 @@ void applyTimezone() {
   tzset();
 }
 
+void requestScan() {
+  scanRetries = 0;
+  scanRequested = true;
+}
+
+bool scanBusy() { return scanning || scanRequested; }
+
+void scanJson(JsonDocument& d) {
+  d["scanning"] = scanBusy();
+  d["age"] = lastScanDoneMs ? (long)((millis() - lastScanDoneMs) / 1000) : -1L;
+  JsonArray arr = d["networks"].to<JsonArray>();
+  Lock l(scanMutex);
+  for (const ScanEntry& n : networks) {
+    JsonObject o = arr.add<JsonObject>();
+    o["ssid"] = n.ssid;
+    o["rssi"] = n.rssi;
+    o["open"] = n.open;
+  }
+}
+
 void begin() {
+  scanMutex = xSemaphoreCreateMutex();
   host = "pressuremon-" + deviceId;
   {
     Lock l(cfgMutex);
@@ -96,6 +180,7 @@ void begin() {
 
 void loop() {
   if (apOn) dns.processNextRequest();
+  scanLoop();
   if (!haveSsid) return;
 
   if (staConnected()) {

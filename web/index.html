@@ -42,11 +42,12 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 .dests label{display:inline-flex;align-items:center;gap:4px;margin-right:10px;color:var(--fg);font-size:14px}
 .rulelist{margin:6px 0 0;padding:0;list-style:none;font-size:13px}.rulelist li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;color:var(--mut)}
 .rulelist li.on{color:var(--fg);font-weight:600}
+.net{display:inline-block;margin:4px 6px 0 0;padding:4px 10px;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--fg);font:inherit;font-size:13px;cursor:pointer}
 </style></head><body>
 <header><h1 id="devname">Pressure Monitor</h1>
-<nav><button data-tab="dash" class="on">Dashboard</button><button data-tab="settings">Settings</button><button data-tab="system">System</button></nav></header>
+<nav><button data-tab="dash" class="on">Dashboard</button><button data-tab="rules">Rules</button><button data-tab="conn">Connections</button><button data-tab="system">System</button></nav></header>
 <main>
-<div id="apbanner" class="banner hidden">Setup mode: enter your Wi-Fi under Settings and save. The device will reboot and join your network.</div>
+<div id="apbanner" class="banner hidden">Setup mode: enter your Wi-Fi under System → Wi-Fi and save. The device will reboot and join your network.</div>
 
 <section id="tab-dash">
 <div class="grid">
@@ -62,8 +63,8 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <p class="sub" id="updated"></p>
 </section>
 
-<section id="tab-settings" class="hidden">
-<form id="cfgform" autocomplete="off">
+<section id="tab-rules" class="hidden">
+<form class="cfg" data-rules autocomplete="off">
 <fieldset><legend>Alert rules</legend>
  <p class="sub" style="margin-top:0">Each rule alerts on its own. Add as many as you need (up to 12), for example a 1 mbar/hr heads-up and a 2 mbar/hr urgent alert.</p>
  <div id="rules"></div>
@@ -71,7 +72,14 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="row" style="margin-top:14px"><label>Dashboard / HA rate window (min)</label><input type="number" min="10" max="360" name="window"></div>
  <div class="hint">Window for the rate shown on the dashboard and sent to Home Assistant. Each rule has its own window.</div>
 </fieldset>
+<div class="actions"><button class="btn" type="submit">Save</button><span class="msg savemsg"></span></div>
+</form>
+</section>
 
+<section id="tab-conn" class="hidden">
+<div class="card" style="margin-bottom:12px"><b>Notifications</b><p class="sub" id="notifystat"></p>
+ <div class="actions"><button class="btn" id="testbtn">Send test notification</button><span class="msg" id="testmsg"></span></div></div>
+<form class="cfg" autocomplete="off">
 <fieldset><legend>ntfy push notifications</legend>
  <div class="row"><label>Enabled</label><input type="checkbox" name="ntfyEn"></div>
  <div class="row"><label>Server</label><input type="url" name="ntfyServer" placeholder="https://ntfy.sh"></div>
@@ -104,27 +112,18 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="row"><label>Enabled</label><input type="checkbox" name="hookEn"></div>
  <div class="row"><label>URL</label><input type="url" name="hookUrl" placeholder="https://example.com/hook"></div>
 </fieldset>
+<p class="sub">Password fields: leave blank to keep the saved value, or enter <b>-</b> to clear it.</p>
+<div class="actions"><button class="btn" type="submit">Save</button><span class="msg savemsg"></span></div>
+</form>
+</section>
 
-<fieldset><legend>Status LED</legend>
- <div class="row"><label>Show</label><select name="ledMode" data-num><option value="2">Device status and alerts</option><option value="1">Device status only</option><option value="0">Off</option></select></div>
- <div class="hint">Alert red: slow pulse = falling / below, double blink = rising / above. Amber pulse = approaching an alert.
-  Blue blink = setup network on, cyan = connecting, purple = sensor not responding, white flicker = firmware update.</div>
- <div class="row"><label>Brightness (%)</label><input type="number" min="1" max="100" name="ledBri"></div>
- <div class="row"><label>Heartbeat when normal</label><input type="checkbox" name="ledBeat"></div>
- <div class="hint">A short dim green blink every 5 s, so you can see it's running. Off = dark when all is well.</div>
- <div class="row"><label>"Approaching" at (% of threshold)</label><input type="number" min="0" max="99" name="ledNear"></div>
- <div class="hint">Rate rules: amber once the rate reaches this share of the threshold. Level rules: within the "clear after" distance. 0 turns it off. Each rule's "Show on LED" box picks which rules count.</div>
- <div class="row"><label>Quiet hours (start / end hour)</label><div class="actions" style="flex-wrap:nowrap"><input type="number" min="0" max="23" name="ledQs"><input type="number" min="0" max="23" name="ledQe"></div></div>
- <div class="hint">LED off between these hours (local time, 0-23). The same hour twice means no quiet hours.</div>
- <div class="row"><label>Show alerts in quiet hours</label><input type="checkbox" name="ledQa"></div>
- <div class="row"><label>LED GPIO</label><input type="number" min="-1" max="48" name="ledPin"></div>
- <div class="row"><label>RGB LED (WS2812)</label><input type="checkbox" name="ledRgb"></div>
- <div class="hint">S3 boards: RGB LED on GPIO 48 (on YD-ESP32-S3 style boards, bridge the "RGB" pads first). Classic ESP32 devkits: plain LED on GPIO 2. -1 = no LED. Changing the pin or type reboots the device.</div>
-</fieldset>
-
+<section id="tab-system" class="hidden">
+<div class="card"><table id="systable"></table></div>
+<form class="cfg" id="syscfg" autocomplete="off" style="margin-top:12px">
 <fieldset><legend>Wi-Fi</legend>
  <div class="row"><label>Network (SSID)</label><div class="actions" style="flex-wrap:nowrap"><input type="text" name="ssid" list="ssids"><button type="button" class="btn sec" id="scanbtn">Scan</button></div></div>
  <datalist id="ssids"></datalist>
+ <div class="hint" id="netlist"></div>
  <div class="row"><label>Password</label><input type="password" name="wpass"></div>
  <div class="hint">Changing Wi-Fi reboots the device.</div>
 </fieldset>
@@ -143,15 +142,26 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="row"><label>Humidity offset (%)</label><input type="number" step="0.5" name="hOff"></div>
  <div class="row"><label>Keep history (days)</label><input type="number" min="1" max="365" name="retention"></div>
 </fieldset>
-<p class="sub">Password fields: leave blank to keep the saved value, or enter <b>-</b> to clear it.</p>
-<div class="actions"><button class="btn" type="submit">Save</button><span class="msg" id="savemsg"></span></div>
-</form>
-</section>
 
-<section id="tab-system" class="hidden">
-<div class="card"><table id="systable"></table></div>
-<div class="card" style="margin-top:12px"><b>Notifications</b><p class="sub" id="notifystat"></p>
- <div class="actions"><button class="btn" id="testbtn">Send test notification</button><span class="msg" id="testmsg"></span></div></div>
+<fieldset><legend>Status LED</legend>
+ <div class="row"><label>Show</label><select name="ledMode" data-num><option value="2">Device status and alerts</option><option value="1">Device status only</option><option value="0">Off</option></select></div>
+ <div class="hint">Alert red: slow pulse = falling / below, double blink = rising / above. Amber pulse = approaching an alert.
+  Blue blink = setup network on, cyan = connecting, purple = sensor not responding, white flicker = firmware update.</div>
+ <div class="row"><label>Brightness (%)</label><input type="number" min="1" max="100" name="ledBri"></div>
+ <div class="row"><label>Heartbeat when normal</label><input type="checkbox" name="ledBeat"></div>
+ <div class="hint">A short dim green blink every 5 s, so you can see it's running. Off = dark when all is well.</div>
+ <div class="row"><label>"Approaching" at (% of threshold)</label><input type="number" min="0" max="99" name="ledNear"></div>
+ <div class="hint">Rate rules: amber once the rate reaches this share of the threshold. Level rules: within the "clear after" distance. 0 turns it off. Each rule's "Show on LED" box picks which rules count.</div>
+ <div class="row"><label>Quiet hours (start / end hour)</label><div class="actions" style="flex-wrap:nowrap"><input type="number" min="0" max="23" name="ledQs"><input type="number" min="0" max="23" name="ledQe"></div></div>
+ <div class="hint">LED off between these hours (local time, 0-23). The same hour twice means no quiet hours.</div>
+ <div class="row"><label>Show alerts in quiet hours</label><input type="checkbox" name="ledQa"></div>
+ <div class="row"><label>LED GPIO</label><input type="number" min="-1" max="48" name="ledPin"></div>
+ <div class="row"><label>RGB LED (WS2812)</label><input type="checkbox" name="ledRgb"></div>
+ <div class="hint">S3 boards: RGB LED on GPIO 48 (on YD-ESP32-S3 style boards, bridge the "RGB" pads first). Classic ESP32 devkits: plain LED on GPIO 2. -1 = no LED. Changing the pin or type reboots the device.</div>
+</fieldset>
+<p class="sub">Password fields: leave blank to keep the saved value, or enter <b>-</b> to clear it.</p>
+<div class="actions"><button class="btn" type="submit">Save</button><span class="msg savemsg"></span></div>
+</form>
 <div class="card" style="margin-top:12px"><b>Export history (CSV)</b><p class="sub">1-minute readings: time (UTC and local), pressure, sea-level pressure, temperature, humidity.</p>
  <div class="actions"><select id="expdays" style="width:auto"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Everything stored</option></select><a class="btn" id="expbtn" href="/api/export.csv?days=30">Download</a></div></div>
 <div class="card" style="margin-top:12px"><b>Firmware update</b><p class="sub">Upload <code>.pio/build/<span id="fwenv">esp32s3-n16r8</span>/firmware.bin</code> (the build for this board)</p>
@@ -170,8 +180,8 @@ function fmt(v,d){return v==null||isNaN(v)?'--':Number(v).toFixed(d)}
 function signed(v,d){return v==null?'--':(v>=0?'+':'')+Number(v).toFixed(d)}
 
 function showTab(t){$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab==t));
- ['dash','settings','system'].forEach(x=>$('#tab-'+x).classList.toggle('hidden',x!=t));
- if(t=='settings'&&!cfgLoaded)loadConfig(); if(t=='dash')drawAll(); if(t=='system')renderSystem();}
+ ['dash','rules','conn','system'].forEach(x=>$('#tab-'+x).classList.toggle('hidden',x!=t));
+ if(t!='dash'&&!cfgLoaded)loadConfig(); if(t=='dash')drawAll(); if(t=='system')renderSystem();}
 $$('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 
 async function api(path,opts){const r=await fetch(path,opts);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
@@ -195,9 +205,12 @@ async function loadStatus(){try{status=await api('/api/status');}catch(e){$('#up
   return '<li class="'+(r.active?'on':'')+'" title="'+esc(want)+'"><span>'+(r.active?'\u25cf ':'')+esc(r.name)+(r.en?'':' (off)')+'</span><span>'+now+unit+'</span></li>'}).join('');
  $('#updated').textContent='Updated '+s.time;
  if(!$('#tab-system').classList.contains('hidden'))renderSystem();
- if(s.ap&&!s.configured&&!window._sentToSetup){window._sentToSetup=true;showTab('settings');}}
+ if(s.ap&&!s.configured&&!window._sentToSetup){window._sentToSetup=true;showTab('system');}}
 
-async function loadHistory(){try{hist=await api('/api/history?hours='+hours);drawAll();}catch(e){}}
+// Refresh every 30 s while there are only a few points, then every 2 min
+let histTimer=null;
+async function loadHistory(){clearTimeout(histTimer);try{hist=await api('/api/history?hours='+hours);drawAll();}catch(e){}
+ histTimer=setTimeout(loadHistory,hist&&hist.t&&hist.t.length>=10?120000:30000);}
 $$('#ranges button').forEach(b=>b.onclick=()=>{$$('#ranges button').forEach(x=>x.classList.remove('on'));b.classList.add('on');hours=+b.dataset.h;loadHistory();});
 
 function drawChart(cv,t,series){
@@ -205,7 +218,7 @@ function drawChart(cv,t,series){
  cv.width=w*dpr;cv.height=h*dpr;const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,w,h);
  const pad={l:52,r:series.some(s=>s.axis=='r')?44:12,t:10,b:26},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
  c.font='12px system-ui,sans-serif';c.fillStyle=css('--mut');
- if(!t||t.length<2){c.fillText('Not enough data yet',pad.l+10,pad.t+20);return}
+ if(!t||t.length<2){c.fillText(t&&t.length?'Collecting history: '+t.length+' point so far (one a minute), chart starts at 2':(status&&!status.timeValid?'Waiting for the clock to sync before recording history':'No history yet: the first point arrives within a minute'),pad.l+10,pad.t+20);return}
  const t0=t[0],t1=t[t.length-1],X=v=>pad.l+(v-t0)/(t1-t0||1)*pw;
  const axes={};
  for(const s of series){const vals=s.data.filter(v=>v!=null);if(!vals.length)continue;
@@ -263,28 +276,38 @@ function addRule(type){if($$('#rules .rule').length>=12){alert('Up to 12 rules')
  $('#rules').insertAdjacentHTML('beforeend',ruleHtml(r));const el=$('#rules').lastElementChild;el.querySelector('.r-del').onclick=()=>el.remove();el.querySelector('.r-name').focus();}
 $('#addrate').onclick=()=>addRule('rate');$('#addlevel').onclick=()=>addRule('level');
 
-async function loadConfig(){try{const c=await api('/api/config');const f=$('#cfgform');
- for(const el of f.elements){if(!el.name||!(el.name in c))continue;const v=c[el.name];
-  if(el.type=='checkbox')el.checked=!!v;else el.value=v??'';
-  if(el.type=='password'){el.value='';el.placeholder=c._has&&c._has[el.name]?'(saved, leave blank to keep)':'';}}
- $('#mqttBase').placeholder=c._defaultBase;renderRules(c.rules||[]);cfgLoaded=true;}catch(e){$('#savemsg').textContent='Could not load settings: '+e.message}}
+// Settings live in three forms (Rules, Connections, System); each saves only its own fields.
+async function loadConfig(only){try{const c=await api('/api/config');
+ for(const f of only?[only]:$$('form.cfg')){
+  for(const el of f.elements){if(!el.name||!(el.name in c))continue;const v=c[el.name];
+   if(el.type=='checkbox')el.checked=!!v;else el.value=v??'';
+   if(el.type=='password'){el.value='';el.placeholder=c._has&&c._has[el.name]?'(saved, leave blank to keep)':'';}}
+  if(f.hasAttribute('data-rules'))renderRules(c.rules||[]);}
+ $('#mqttBase').placeholder=c._defaultBase;cfgLoaded=true;if(!only&&status&&status.ap)scanWifi(false);}
+ catch(e){$$('.savemsg').forEach(m=>m.textContent='Could not load settings: '+e.message)}}
 
-$('#cfgform').onsubmit=async e=>{e.preventDefault();const f=e.target,o={rules:collectRules()};
+$$('form.cfg').forEach(form=>form.onsubmit=async e=>{e.preventDefault();const f=e.target,msg=f.querySelector('.savemsg');
+ const o=f.hasAttribute('data-rules')?{rules:collectRules()}:{};
  for(const el of f.elements){if(!el.name)continue;
   if(el.type=='checkbox')o[el.name]=el.checked;
   else if(el.type=='number'||'num' in el.dataset){if(el.value!=='')o[el.name]=parseFloat(el.value)}
   else if(el.type=='password'){if(el.value!=='')o[el.name]=el.value}
   else o[el.name]=el.value;}
- $('#savemsg').textContent='Saving...';
+ msg.textContent='Saving...';
  try{const r=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});
-  $('#savemsg').textContent=r.reboot?'Saved. Rebooting to apply...':'Saved.';cfgLoaded=false;if(!r.reboot)loadConfig();loadStatus();}
- catch(err){$('#savemsg').textContent='Save failed: '+err.message}};
+  msg.textContent=r.reboot?'Saved. Rebooting to apply...':'Saved.';if(!r.reboot)loadConfig(f);loadStatus();}
+ catch(err){msg.textContent='Save failed: '+err.message}});
 
-$('#scanbtn').onclick=async()=>{$('#scanbtn').textContent='Scanning...';
- for(let i=0;i<15;i++){try{const r=await api('/api/scan');if(!r.scanning){const dl=$('#ssids');dl.innerHTML='';
-   const seen=new Set();(r.networks||[]).sort((a,b)=>b.rssi-a.rssi).forEach(n=>{if(seen.has(n.ssid))return;seen.add(n.ssid);const o=document.createElement('option');o.value=n.ssid;o.label=n.rssi+' dBm'+(n.open?' (open)':'');dl.appendChild(o)});
-   $('#scanbtn').textContent='Scan ('+seen.size+')';return}}catch(e){break}await new Promise(r=>setTimeout(r,1000))}
- $('#scanbtn').textContent='Scan';};
+function showNets(r){const nets=r.networks||[],dl=$('#ssids'),box=$('#netlist');dl.innerHTML='';
+ nets.forEach(n=>{const o=document.createElement('option');o.value=n.ssid;o.label=n.rssi+' dBm'+(n.open?' (open)':'');dl.appendChild(o)});
+ box.innerHTML=nets.length?'Tap a network: '+nets.map((n,i)=>'<button type="button" class="net" data-i="'+i+'">'+esc(n.ssid)+' <span style="color:var(--mut)">'+n.rssi+' dBm'+(n.open?' open':'')+'</span></button>').join(''):(r.scanning?'Scanning...':'No networks found. Scan again, or type the name.');
+ box.querySelectorAll('.net').forEach(b=>b.onclick=()=>{const f=$('#syscfg');f.ssid.value=nets[+b.dataset.i].ssid;f.wpass.focus()});
+ $('#scanbtn').textContent=r.scanning?'Scanning...':'Scan'+(nets.length?' ('+nets.length+')':'');}
+async function scanWifi(start){$('#scanbtn').textContent='Scanning...';let r=null;
+ for(let i=0;i<25;i++){try{r=await api('/api/scan'+(start&&i==0?'?start=1':''));showNets(r);if(!r.scanning&&r.age>=0)return}catch(e){}  // the AP can drop a request while the radio scans
+  await new Promise(res=>setTimeout(res,1000))}
+ $('#scanbtn').textContent='Scan';if(!r)$('#netlist').textContent='Scan failed: no reply from the device.';}
+$('#scanbtn').onclick=()=>scanWifi(true);
 
 function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed(0)+' KB';
  const up=s.uptime,ut=Math.floor(up/86400)+'d '+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
@@ -310,5 +333,5 @@ $('#fwbtn').onclick=()=>{const f=$('#fw').files[0];if(!f){$('#fwmsg').textConten
  x.onerror=()=>{$('#fwmsg').textContent='Upload error'};x.send(fd)};
 
 $('#expdays').onchange=e=>{$('#expbtn').href='/api/export.csv?days='+e.target.value};
-loadStatus();loadHistory();setInterval(loadStatus,15000);setInterval(loadHistory,120000);
+loadStatus();loadHistory();setInterval(loadStatus,15000);
 </script></body></html>

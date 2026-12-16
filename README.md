@@ -54,9 +54,9 @@ factory-reset unit starts with ntfy on and that topic set. Remove that line to s
 
 1. Power it up. With no Wi-Fi saved it opens a network **PressureMon-xxxxxx** (open, setup only).
 2. Join it; the setup page opens (or browse to http://192.168.4.1).
-3. Settings → Wi-Fi: Scan, pick the network, enter the password, Save. It reboots and joins.
+3. System → Wi-Fi: tap a network from the list (or Scan again), enter the password, Save. It reboots and joins.
 4. Find it at **http://pressuremon-xxxxxx.local** or its IP (shown on the router or in the serial log).
-5. Set an **admin password** (Settings → Device). The dashboard stays public; settings need user `admin`.
+5. Set an **admin password** (System → Device). The dashboard stays public; settings need user `admin`.
 6. System → **Send test notification**.
 
 If the saved Wi-Fi is unreachable for 30 s, the setup network comes back alongside so you can fix it.
@@ -64,7 +64,7 @@ Hold **BOOT** for 6 s while running to factory reset.
 
 ## Alert rules
 
-Alerts are a list of rules (up to 12), edited under Settings → Alert rules and stored on the device in
+Alerts are a list of rules (up to 12), edited on the Rules tab and stored on the device in
 `config.json`. Each rule has its own state, cooldown and reminders, so a 1 mbar/hr and a 2 mbar/hr rule
 both fire when pressure falls 2 mbar/hr. Use the ntfy priority to make the bigger one louder.
 
@@ -109,7 +109,7 @@ A fresh unit starts with two rules: rising and falling at 1.5 mbar/hr over 60 mi
 
 ## Status LED
 
-The onboard LED shows device state and, optionally, alerts (Settings → Status LED). S3 boards use the
+The onboard LED shows device state and, optionally, alerts (System → Status LED). S3 boards use the
 WS2812 RGB LED on **GPIO 48**; on YD-ESP32-S3 style boards it's only connected once the **"RGB" solder
 pads** are bridged. Classic ESP32 devkits use the plain LED on GPIO 2 (same patterns, no colours).
 

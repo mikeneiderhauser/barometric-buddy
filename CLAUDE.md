@@ -14,8 +14,9 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
   with status LED, CSV export and ntfy system messages: 1.387 MB flash (44% of the 3 MB slot), 16% RAM, against the registry versions
   (AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1, ArduinoJson 7.4.3, PubSubClient 2.8, BME280 lib 2.3.0) with
   no API changes needed. `esp32dev` not compiled yet (1.5 MB slot).
-- **Never run on hardware.** First job: flash it, watch serial, and check sensor detection, Wi-Fi portal,
-  NTP, history, rate calculation, rules and each notifier.
+- **Flashed and booting on Mike's S3 (2026-12-16):** PSRAM ring, BME280 @0x76, LED driver, setup AP and
+  Wi-Fi scan confirmed over serial. Not yet tested: joining Wi-Fi, NTP, history/rate, rules, each notifier,
+  LED patterns (RGB solder bridge still open), CSV export, OTA.
 - Target board: ESP32-S3 **N16R8** (16 MB flash, 8 MB octal PSRAM). **Confirmed 2026-12-16** on Mike's
   test board with esptool: ESP32-S3 (QFN56) rev v0.2, embedded 8 MB PSRAM, 16 MB quad flash (Boya),
   CH343 USB-serial on COM6, MAC xx:xx:xx:59:15:cc, so device id `5915cc` (AP `PressureMon-5915cc`).
@@ -35,6 +36,18 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
 - Serial logs: UART ("COM") USB port at 115200 (`ARDUINO_USB_CDC_ON_BOOT=0`).
 
 ## Build / flash (Windows dev machine)
+
+- **Framework decision (2026-12-16): stay on Arduino** (3.x on IDF 5.x). Use IDF APIs directly where they're
+  better (esp-mqtt, cert bundle, NVS). Only consider `framework = arduino, espidf` for a concrete need such as
+  OTA rollback or the classic ESP32 not fitting 1.5 MB.
+- **Set `PLATFORMIO_OFFLINE=1` for builds.** Mike's penv has a stale `platformio 6.2.0` dist-info next to the
+  `pioarduino-core 6.1.19` the platform wants; the platform's penv check then reinstalls the fork from GitHub
+  on every build, which fails when GitHub is unreachable (Claude's sandbox) and slows every build.
+  Don't uninstall the stale entry (it shares files with the fork).
+- When redirecting pio/esptool output to a file, set `PYTHONIOENCODING=utf-8` or esptool's progress bar
+  crashes the output thread (cp1252) and the upload hangs.
+- Board is on COM6 (CH343). To read the boot log without an interactive monitor: open the port at 115200,
+  pulse RTS (EN) with DTR low, read for ~25 s.
 
 ```
 pio run                      # build
@@ -72,10 +85,10 @@ conventions and reference implementations:
 | `Notify.*` | FreeRTOS task + queue sending ntfy (JSON publish), Discord, webhook with retries (no retry on 4xx except 429). `AlertKind::System` = ntfy-only device messages (`Notify::system`), triggered from `main.cpp` `systemMessages()`: startup/update (last fw in NVS `pm/fw`), warm-up done, sensor lost/back |
 | `MqttHA.*` | PubSubClient; HA discovery, retained state JSON, event entity; **main loop only** |
 | `Led.*` | status LED task (WS2812 via `rgbLedWrite`, or PWM); state priority OTA > alert > sensor fault > approaching > AP > connecting > normal; reads AlertEngine's lock-free LED summary |
-| `Net.*` | STA + fallback AP `PressureMon-<id>` with captive DNS, mDNS `pressuremon-<id>.local`, NTP |
+| `Net.*` | Wi-Fi scan runs in the main loop with cached results (`Net::requestScan`/`scanJson`); AP mode is always AP+STA so scanning doesn't switch modes. STA + fallback AP `PressureMon-<id>` with captive DNS, mDNS `pressuremon-<id>.local`, NTP |
 | `WebUI.*` | ESPAsyncWebServer: `/`, `/api/*`, `/update` (OTA); basic auth user `admin`. `/api/export.csv` streams via `beginChunkedResponse` (day files by offset, then `History::ramSince` for the unflushed tail) |
 | `Config.*` | `AppConfig` + alert rules, JSON in `/config.json` on LittleFS |
-| `web/index.html` | single-page UI: dashboard (canvas charts), settings, rules editor, system |
+| `web/index.html` | single-page UI, tabs: Dashboard; Rules; Connections (test button, ntfy, HA, Discord, webhook); System (status, Wi-Fi with scan list, Device, Status LED, CSV export, OTA, maintenance). Settings are three `form.cfg` forms, each POSTs only its own keys |
 
 Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS labelled `spiffs`;
 `partitions_4mb.csv` (classic ESP32) 2 × 1.5 MB app + 896 KB LittleFS.

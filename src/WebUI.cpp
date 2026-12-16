@@ -287,25 +287,10 @@ void handlePostConfig(AsyncWebServerRequest* r) {
 
 void handleScan(AsyncWebServerRequest* r) {
   if (!checkAuth(r)) return;
+  // The scan itself runs in the main loop (Net); this only requests one and returns the cached list.
+  if (r->hasParam("start")) Net::requestScan();
   JsonDocument d;
-  int n = WiFi.scanComplete();
-  if (n == WIFI_SCAN_FAILED) {
-    WiFi.scanNetworks(true);
-    d["scanning"] = true;
-  } else if (n == WIFI_SCAN_RUNNING) {
-    d["scanning"] = true;
-  } else {
-    d["scanning"] = false;
-    JsonArray arr = d["networks"].to<JsonArray>();
-    for (int i = 0; i < n; i++) {
-      if (WiFi.SSID(i).isEmpty()) continue;
-      JsonObject o = arr.add<JsonObject>();
-      o["ssid"] = WiFi.SSID(i);
-      o["rssi"] = WiFi.RSSI(i);
-      o["open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
-    }
-    WiFi.scanDelete();
-  }
+  Net::scanJson(d);
   sendJson(r, d);
 }
 

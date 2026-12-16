@@ -67,6 +67,7 @@ void task(void*) {
     if (xQueueReceive(queue, &ev, portMAX_DELAY) != pdTRUE) continue;
 
     for (int i = 0; i < 120 && WiFi.status() != WL_CONNECTED; i++) vTaskDelay(pdMS_TO_TICKS(1000));
+    if (!ev.t && timeValid()) ev.t = nowEpoch();  // queued before NTP sync: use the send time
     if (WiFi.status() != WL_CONNECTED) {
       setStatus(formatLocalTime(ev.t) + " " + String(ev.rule) + ": no Wi-Fi, not sent");
       continue;
