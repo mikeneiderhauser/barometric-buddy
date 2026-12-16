@@ -155,7 +155,10 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
    alerts (lowest online device id sends a combined alert, others suppress while it's alive), like
    net2rf-led's lowest-id election.
 3. GitHub: remote `origin` = github.com/mikeneiderhauser/barometirc-buddy (repo name as created, with the
-   typo; `UPDATE_REPO` in `src/Shared.h` must match). `.github/workflows/build.yml`: native unit tests, both
+   typo; `UPDATE_REPO` in `src/Shared.h` must match). The repo uses **SHA-256 object IDs** (created that way on GitHub;
+   the local repo was converted 2026-12-16), so `actions/checkout` doesn't work: the workflow checks out
+   with plain git (`git init --object-format=sha256` + fetch). Older git clients and some tools can't
+   clone it. `.github/workflows/build.yml`: native unit tests, both
    envs, release with `barobuddy-<env>.bin` / `.factory.bin` on `v*` tags.
 4. Web flasher page (like net2rf-led `flasher/`, ESP Web Tools manifest) for flashing units from a browser.
 5. **Firmware update check**: done 2026-12-16 (`FwUpdate.*`, `Version.h`, `test/test_version`). Daily
