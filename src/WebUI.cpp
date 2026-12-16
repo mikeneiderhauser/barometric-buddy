@@ -13,6 +13,7 @@
 
 #include "AlertEngine.h"
 #include "Config.h"
+#include "EventLog.h"
 #include "FwUpdate.h"
 #include "Geo.h"
 #include "History.h"
@@ -225,6 +226,7 @@ void handleStatus(AsyncWebServerRequest* r) {
   AlertEngine::rulesJson(d["rules"].to<JsonArray>());
   d["mqtt"] = MqttHA::status();
   d["notify"] = Notify::status();
+  d["evSeq"] = EventLog::seq();
   d["led"] = Led::stateName();
   d["heap"] = ESP.getFreeHeap();
   d["psram"] = ESP.getFreePsram();
@@ -607,6 +609,17 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
     Peers::json(d["units"].to<JsonArray>());
     sendJson(r, d);
   });
+  server.on("/api/events", HTTP_GET, [](AsyncWebServerRequest* r) {  // public, like /api/status
+    JsonDocument d;
+    size_t limit = r->hasParam("limit") ? r->getParam("limit")->value().toInt() : 0;
+    EventLog::json(d["events"].to<JsonArray>(), limit);
+    sendJson(r, d);
+  });
+  server.on("/api/events/clear", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!guard(r, true)) return;
+    EventLog::clear();
+    sendOk(r);
+  });
   server.on("/api/export.csv", HTTP_GET, handleExport);
   server.on("/api/config", HTTP_GET, handleGetConfig);
   server.on("/api/config", HTTP_POST, handlePostConfig, nullptr, collectBody);
@@ -657,6 +670,7 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
   server.on("/api/factory-reset", HTTP_POST, [](AsyncWebServerRequest* r) {
     if (!guard(r, true)) return;
     History::clearAll();  // a factory reset erases everything the unit has stored
+    EventLog::clear();
     Geo::forget();
     ConfigStore::factoryReset();
     g_requestReboot = true;

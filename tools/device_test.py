@@ -100,6 +100,12 @@ def read_only(d):
     others = [u for u in units if not u.get("self")]
     print(f"        ({len(others)} other unit(s) heard)")
 
+    ev = d.json("/api/events?limit=5").get("events")
+    check("events: list, newest first", isinstance(ev, list) and len(ev) <= 5
+          and all(a.get("t", 0) >= b.get("t", 0) for a, b in zip(ev, ev[1:]) if a.get("t") and b.get("t")),
+          f"{len(ev or [])} shown")
+    check("status: evSeq", isinstance(s.get("evSeq"), int))
+
     status, raw, _ = d.request("GET", "/api/export.csv?days=1")
     first = raw.split(b"\n", 1)[0].decode(errors="replace")
     check("export.csv: header", status == 200 and first.startswith("epoch,") and "pressure_mbar" in first, first)
@@ -114,7 +120,8 @@ def read_only(d):
     if r.getheader("Content-Encoding") == "gzip":
         import gzip
         body = gzip.decompress(body)
-    check("openapi.yaml", r.status == 200 and body.startswith(b"openapi:") and b"/api/sim" in body and b"/api/update/install" in body)
+    check("openapi.yaml", r.status == 200 and body.startswith(b"openapi:") and b"/api/sim" in body and b"/api/update/install" in body
+          and b"/api/events" in body)
 
     if s.get("authRequired") and not d.password:
         skip("config: secrets masked", "admin password set; pass --auth")
@@ -146,6 +153,8 @@ def guards(d, s):
     check("still no simulation running", not s.get("sim", {}).get("on"))
     status, _, _ = d.post("/api/update/install", xpm=False)
     check("POST without X-PM (update install) -> 403", status == 403, f"HTTP {status}")
+    status, _, _ = d.post("/api/events/clear", xpm=False)
+    check("POST without X-PM (events clear) -> 403", status == 403, f"HTTP {status}")
     if not s.get("upd", {}).get("newer"):
         status, _, _ = d.post("/api/update/install")
         check("update install with nothing newer -> 409", status == 409, f"HTTP {status}")

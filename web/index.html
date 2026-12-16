@@ -38,6 +38,11 @@ a.btn{text-decoration:none;display:inline-block}
 table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{color:var(--mut);width:40%}
 .msg{margin-left:8px;color:var(--mut)}
 .hidden{display:none}
+.evlist{list-style:none;margin:6px 0 0;padding:0;font-size:13px}.evlist li{padding:7px 0;border-bottom:1px solid var(--line)}
+.evlist .evh{display:flex;justify-content:space-between;gap:10px}.evlist .evh b{font-weight:600}
+.evlist .evt,.evlist .evm,.evlist .evr{color:var(--mut)}.evlist .evt{white-space:nowrap}.evlist .evm{white-space:pre-line}
+.evlist .evr{font-size:12px}.evtype{display:inline-block;font-size:11px;padding:0 6px;border-radius:99px;border:1px solid var(--line);margin-right:6px;color:var(--mut)}
+.evtype.alert{color:#c92a2a;border-color:#c92a2a}.evtype.cleared{color:#2b8a3e;border-color:#2b8a3e}
 .cur{font-weight:400;color:var(--mut);font-size:13px}
 .rule{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;background:var(--bg)}
 .rule .rhead{display:flex;gap:8px;align-items:center}.rule .rhead input[type=text]{flex:1;font-weight:600}
@@ -69,6 +74,9 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <div class="card chartcard"><div class="actions" style="justify-content:space-between"><b>Temperature (<span id="tunit">&deg;C</span>) <span class="cur" id="curt"></span></b>
  <div class="ranges" id="tunits"><button data-u="c">&deg;C</button><button data-u="f">&deg;F</button></div></div><canvas id="ct"></canvas></div>
 <div class="card chartcard" id="humcard"><b>Humidity (%) <span class="cur" id="curh"></span></b><canvas id="ch"></canvas></div>
+<div class="card" id="evcard"><b>Recent notifications</b>
+ <ul class="evlist" id="evlist"><li class="evm">Loading...</li></ul>
+ <div class="actions" style="margin-top:8px"><button class="btn sec" id="evmore" style="display:none">Show all</button><button class="btn sec" id="evclear" style="display:none">Clear</button></div></div>
 <div class="card chartcard hidden" id="peercard"><b>Other Barometric Buddies on this network</b>
  <table id="peertable" style="margin-top:6px"></table></div>
 <p class="sub"><span id="updated"></span> &middot; <a href="/api/docs" target="_blank">API docs</a></p>
@@ -247,6 +255,7 @@ async function api(path,opts){opts=opts||{};if(opts.method&&opts.method!='GET')o
 
 async function loadStatus(){try{status=await api('/api/status');}catch(e){$('#updated').textContent='Offline: '+e.message;return}
  const s=status;const pn='Barometric Buddy';document.title=s.name==pn?pn:s.name+' · '+pn;$('#devname').textContent=s.name;$('#brand').textContent=s.name==pn?'':pn;
+ if(s.evSeq!==evSeq){evSeq=s.evSeq;loadEvents()}
  $('#apbanner').classList.toggle('hidden',!s.ap);simShow(s.sim||{});updShow(s.upd||{});
  $('#pressure').textContent=fmt(s.pressure,1)+' mbar';{const up=s.uptime||0,ut=(up>=86400?Math.floor(up/86400)+'d ':'')+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
  if(s.upd&&s.upd.repo){$('#ghlink a').href='https://github.com/'+s.upd.repo;$('#ghlink').classList.remove('hidden')}
@@ -414,6 +423,17 @@ async function loadPeers(){try{const d=await api('/api/peers'),ps=d.units.filter
   '<tr'+(u.online?'':' style="opacity:.55"')+'><td><a href="http://'+esc(u.ip)+'/" title="'+esc(u.host+' \u00b7 '+u.fw)+'">'+esc(u.name||u.id)+'</a></td><td>'+fmt(u.p,1)+'</td><td>'+(u.rate!=null?signed(u.rate,2):'--')+'</td><td>'+(u.t!=null?(tempF?fmt(u.t*9/5+32,1)+' \u00b0F':fmt(u.t,1)+' \u00b0C'):'--')+'</td><td>'+esc(u.alert||'')+'</td><td>'+ago(u.age)+'</td></tr>').join('');
 }catch(e){}}
 loadPeers();setInterval(loadPeers,30000);
+// Recent notifications (GET /api/events, newest first); reloaded when status.evSeq changes
+let evSeq=null,evAll=false,evList=[];
+function evShow(){const n=evAll?evList.length:Math.min(5,evList.length);
+ $('#evlist').innerHTML=evList.length?evList.slice(0,n).map(e=>{const a=['rising','falling','above','below'].includes(e.type);
+  return '<li><div class="evh"><b><span class="evtype'+(a?' alert':e.type=='cleared'?' cleared':'')+'">'+esc(e.type)+'</span>'+esc(e.title)+'</b><span class="evt">'+(e.t?new Date(e.t*1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'before clock sync')+'</span></div>'+
+  (e.message?'<div class="evm">'+esc(e.message)+'</div>':'')+'<div class="evr">'+esc(e.result)+'</div></li>'}).join(''):'<li class="evm">No notifications yet. Alerts, test and system messages show up here with what each destination answered.</li>';
+ $('#evmore').style.display=evList.length>5?'':'none';$('#evmore').textContent=evAll?'Show fewer':'Show all ('+evList.length+')';
+ $('#evclear').style.display=evList.length?'':'none';}
+async function loadEvents(){try{evList=(await api('/api/events')).events||[];evShow()}catch(e){}}
+$('#evmore').onclick=()=>{evAll=!evAll;evShow()};
+$('#evclear').onclick=async()=>{if(!confirm('Clear the notification log on this device?'))return;try{await api('/api/events/clear',{method:'POST'});loadEvents()}catch(e){alert(e.message)}};
 // Firmware update check (GET status .upd, POST /api/update/check and /api/update/install)
 let updPoll=null,updReload=0;
 function updShow(u){const nb=!!u.newer;$('#updbanner').classList.toggle('hidden',!nb||!!u.installing);if(u.latest)$('#updver').textContent=u.latest;

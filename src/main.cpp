@@ -18,6 +18,7 @@
 #include "AlertEngine.h"
 #include "Calc.h"
 #include "Config.h"
+#include "EventLog.h"
 #include "FwUpdate.h"
 #include "Geo.h"
 #include "History.h"
@@ -300,6 +301,7 @@ void setup() {
   Sensors::begin(PIN_I2C_SDA, PIN_I2C_SCL, cfg.sensorType);
   History::begin();
   AlertEngine::begin();
+  EventLog::begin();
   Notify::begin();
   MqttHA::begin();
   Net::begin();

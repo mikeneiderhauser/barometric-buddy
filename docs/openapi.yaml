@@ -178,6 +178,24 @@ paths:
         (`self: true`); peers are `online` while heard in the last 90 s and dropped after 10 min.
       responses:
         "200": { description: '{"units":[{id,name,host,ip,fw,online,self,age,p,sl,t,h,rate,alert}]}', content: { application/json: { schema: { type: object } } } }
+  /api/events:
+    get:
+      summary: Recent notifications, newest first
+      description: >
+        Every alert, reminder, cleared, test and system message and daily summary the device handled,
+        with what each destination answered (`result`, e.g. "ntfy ok, home assistant queued"). The
+        last 50 (25 without PSRAM), kept on flash across restarts. `t` is epoch seconds, 0 if the clock
+        wasn't set yet. `/api/status` field `evSeq` changes whenever the list does.
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer }, description: "at most this many (default: all)" }
+      responses:
+        "200": { description: '{"events":[{t,type,title,message,result,simulated?}]}', content: { application/json: { schema: { type: object } } } }
+  /api/events/clear:
+    post:
+      summary: Empty the notification log
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      responses: { "200": { $ref: "#/components/responses/Ok" } }
   /api/config:
     get:
       summary: Settings (secrets masked)
@@ -307,7 +325,7 @@ paths:
       responses: { "200": { $ref: "#/components/responses/Ok" } }
   /api/factory-reset:
     post:
-      summary: Erase settings, history and location, then reboot into setup mode
+      summary: Erase settings, history, notification log and location, then reboot into setup mode
       security: [ { admin: [] } ]
       parameters: [ { $ref: "#/components/parameters/XPM" } ]
       responses: { "200": { $ref: "#/components/responses/Ok" } }

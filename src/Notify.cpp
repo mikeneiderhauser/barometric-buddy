@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "Config.h"
+#include "EventLog.h"
 #include "MqttHA.h"
 #include "Net.h"
 #include "Shared.h"
@@ -71,6 +72,13 @@ void task(void*) {
     if (!ev.t && timeValid()) ev.t = nowEpoch();  // queued before NTP sync: use the send time
     if (WiFi.status() != WL_CONNECTED) {
       setStatus(formatLocalTime(ev.t) + " " + String(ev.rule) + ": no Wi-Fi, not sent");
+      String name;
+      {
+        Lock l(cfgMutex);
+        name = cfg.deviceName;
+      }
+      EventLog::add(ev.t, Notify::eventType(ev), Notify::title(ev, name), Notify::message(ev), "no Wi-Fi, not sent",
+                    ev.simulated);
       continue;
     }
 
@@ -90,9 +98,8 @@ void task(void*) {
       mEn = cfg.mqttEnabled && (ev.dests & DEST_HA);
       name = cfg.deviceName;
     }
-    if (sys) dEn = wEn = mEn = false;  // system messages are ntfy only
+    if (sys) dEn = wEn = false;  // system messages: ntfy (system topic) and the HA event entity only
     if (ev.kind == AlertKind::Summary) mEn = false;  // HA has the data itself
-    if (sys && !nEn) continue;          // nothing to do, keep the last alert status
 
     String title = Notify::title(ev, name);
     String msg = Notify::message(ev);
@@ -164,7 +171,10 @@ void task(void*) {
     if (mEn) addResult("home assistant", MqttHA::connected() ? "queued" : "offline (will retry)");
     if (!results.length()) results = "no destinations enabled";
 
-    setStatus(formatLocalTime(ev.t) + " " + String(ev.rule) + " (" + Notify::eventType(ev) + "): " + results);
+    // A system message that ntfy didn't send keeps the last alert's status line
+    if (!sys || nEn)
+      setStatus(formatLocalTime(ev.t) + " " + String(ev.rule) + " (" + Notify::eventType(ev) + "): " + results);
+    EventLog::add(ev.t, Notify::eventType(ev), title, msg, results, ev.simulated);
     Serial.println("[notify] " + results);
   }
 }

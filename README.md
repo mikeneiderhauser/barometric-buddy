@@ -202,6 +202,10 @@ set up; not to Home Assistant, which has the data already.
   3.5, 6, more is very rapid).
 - **Charts** for pressure, temperature (°C/°F toggle) and humidity. Hover or touch a chart to read the
   exact value and time.
+- **Recent notifications**: the last 50 notifications (25 on a classic ESP32) with time, title, message
+  and what each destination answered ("ntfy ok, discord HTTP 404, home assistant queued"), so you can
+  check whether it alerted overnight and whether the message got through. Kept on flash across
+  restarts; includes system messages even when no destination is set up. Also at `GET /api/events`.
 - **Other Barometric Buddies on this network**: units find each other with a small UDP broadcast on
   port 42424 every 30 seconds and list each other's pressure, rate, temperature and active alerts, with
   a link to each one. Units are independent; there is no master. They also advertise `_barobuddy._tcp`
@@ -280,6 +284,8 @@ the alert topic. Titles include the device id:
 | GET | `/api/file?path=/h/20438.bin` | yes | download a file. `/config.json` is generated from the live settings and includes passwords and tokens only when an admin password is set |
 | POST | `/api/file/delete?path=/h/<day>.bin` | yes | delete a history day file (only those) |
 | POST | `/api/reboot`, `/api/clear-history`, `/api/factory-reset` | yes | |
+| GET | `/api/events` | no | recent notifications with each destination's result (`?limit=N`) |
+| POST | `/api/events/clear` | yes | empty the notification log |
 | POST | `/update` | yes | firmware upload (multipart) |
 | POST | `/api/sim` | yes | rule simulation: `{"pressure","rate","temp","humidity","minutes"}` (any of the first four) or `{"off":true}` |
 | GET | `/api/peers` | no | this unit and the other units heard on the network |

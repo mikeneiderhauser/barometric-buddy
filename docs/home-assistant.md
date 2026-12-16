@@ -77,11 +77,11 @@ start with `[SIM]`), `title` and `message`.
 
 [`docs/blueprints/barobuddy-notify.yaml`](blueprints/barobuddy-notify.yaml) shows alerts, tests,
 "cleared" and system messages as Home Assistant notifications (the bell in the sidebar). Each rule keeps one
-notification, so a new alert or its "cleared" message replaces the last one. Once the repository is on
-GitHub, import it from Settings → Automations & scenes → Blueprints → Import blueprint with the file's
-URL. Until then, copy it to `/config/blueprints/automation/barobuddy/barobuddy-notify.yaml` on the HA
-machine (File editor or Samba add-on), reload automations (Developer tools → YAML → Automations), then
-**Create automation** from it, pick the unit's Pressure alert entity, save, and press the device's
+notification, so a new alert or its "cleared" message replaces the last one. Import it from Settings →
+Automations & scenes → Blueprints → Import blueprint with
+`https://github.com/mikeneiderhauser/barometric-buddy/blob/main/docs/blueprints/barobuddy-notify.yaml`
+(or copy it to `/config/blueprints/automation/barobuddy/barobuddy-notify.yaml` on the HA machine and
+reload automations), then **Create automation** from it, pick the unit's Pressure alert entity, save, and press the device's
 **Send test notification**. For phone notifications, use the hand-written automation below.
 
 #### Or by hand
@@ -134,6 +134,50 @@ actions:
 ```
 
 To send critical alerts only for one rule, add a condition on `trigger.to_state.attributes.rule`.
+
+### Notification log
+
+Every event the device fires is stored in HA's history, but the logbook (and the **Activity** panel on
+the device page) only says "Pressure alert detected an event"; the title and message sit in the event's
+attributes. This automation writes each one to the logbook as readable text:
+
+```yaml
+alias: Barometric Buddy notification log
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: event.barometric_buddy_pressure_alert
+conditions:
+  - condition: template
+    value_template: >
+      {{ trigger.from_state is not none and trigger.from_state.state not in ['unavailable','unknown']
+         and trigger.to_state.state not in ['unavailable','unknown'] }}
+actions:
+  - action: logbook.log
+    data:
+      name: "{{ trigger.to_state.attributes.title }}"
+      message: "{{ trigger.to_state.attributes.message | replace('\n', ' ') }}"
+      entity_id: event.barometric_buddy_pressure_alert
+```
+
+The entries then show in the Logbook, in the device page's Activity panel, and on any dashboard with a
+**Logbook card** (Edit dashboard → Add card → Logbook, or in YAML):
+
+```yaml
+type: logbook
+title: Barometric Buddy notifications
+target:
+  entity_id: event.barometric_buddy_pressure_alert
+hours_to_show: 168
+```
+
+(Older HA versions use `entities: [event.barometric_buddy_pressure_alert]` instead of `target`.) HA keeps
+history for 10 days by default (`recorder:` `purge_keep_days`). With several units, list each unit's
+event entity in the trigger and the card.
+
+The device keeps its own list too: **Recent notifications** on its dashboard shows the last 50 with what
+each destination answered (ntfy, Discord, webhook, HA), also without HA, and `GET /api/events` returns
+it as JSON (a REST sensor could read it).
 
 ### Other ideas
 
