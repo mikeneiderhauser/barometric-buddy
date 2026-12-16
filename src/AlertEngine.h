@@ -6,7 +6,7 @@
 // Each rule keeps its own state, cooldown and reminder timer, keyed by rule id.
 namespace AlertEngine {
 void begin();
-void evaluate(uint32_t now, float pressure, float seaLevel);
+void evaluate(uint32_t now, float pressure, float seaLevel, float tempC, float humidity);
 bool rising();          // any rate rule active in the rising direction
 bool falling();         // any rate rule active in the falling direction
 String activeNames();   // "Falling fast, Below 990" or "none"

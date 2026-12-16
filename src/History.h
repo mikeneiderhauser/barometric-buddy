@@ -20,12 +20,18 @@ bool flush();
 void prune(uint32_t now, uint16_t retentionDays);
 // Least-squares slope over the last windowMin minutes, in mbar/hour.
 bool computeRate(uint32_t now, uint16_t windowMin, float& rate);
-bool last(HistRec& out);
 size_t ramCount();
 size_t pendingCount();
 // Bucket-averaged JSON for charts: {"t":[..],"p":[..],"tc":[..],"rh":[..]}
 void writeJson(Print& out, uint32_t fromT, uint32_t toT, size_t maxPoints);
 void clearAll();
+// Min / max over records in RAM with fromT <= t <= toT (for the daily summary).
+struct Stats {
+  size_t n = 0;
+  float pMin = NAN, pMax = NAN, tMin = NAN, tMax = NAN, hMin = NAN, hMax = NAN;
+  uint32_t pMinT = 0, pMaxT = 0;
+};
+Stats stats(uint32_t fromT, uint32_t toT);
 // For streaming exports. Records of one day file from byte offset (locks fs per call):
 size_t readDayChunk(uint32_t day, size_t offset, HistRec* buf, size_t max);
 // Records in RAM newer than afterT, oldest first (covers the not-yet-flushed tail):

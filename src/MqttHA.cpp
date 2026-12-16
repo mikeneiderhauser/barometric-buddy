@@ -19,6 +19,7 @@ volatile bool isConnected = false;
 bool discoveryPending = false;
 bool statePending = false;
 uint32_t lastAttempt = 0;
+uint32_t retryMs = 15000;  // reconnect backoff: 15 s doubling to 5 min (connect blocks the loop)
 
 String host, user, pass, prefix, base, devName;
 uint16_t port = 1883;
@@ -30,15 +31,15 @@ void setStatus(const String& s) {
   lastStatus = s;
 }
 
-String uid(const char* key) { return "pressuremon_" + deviceId + "_" + key; }
+String uid(const char* key) { return MQTT_PREFIX "_" + deviceId + "_" + key; }
 
 void addDevice(JsonDocument& d) {
   JsonObject dev = d["device"].to<JsonObject>();
   JsonArray ids = dev["identifiers"].to<JsonArray>();
-  ids.add("pressuremon_" + deviceId);
+  ids.add(MQTT_PREFIX "_" + deviceId);
   dev["name"] = devName;
   dev["manufacturer"] = "DIY";
-  dev["model"] = BOARD_MODEL " Pressure Monitor";
+  dev["model"] = BOARD_MODEL " " PRODUCT_NAME;
   dev["sw_version"] = FW_VERSION;
   dev["configuration_url"] = "http://" + WiFi.localIP().toString() + "/";
 }
@@ -63,9 +64,11 @@ void publishDiscovery() {
     const char* icon;
   };
   static const Ent ents[] = {
-      {"sensor", "pressure", "Pressure", "pressure", "mbar", "{{ value_json.pressure }}", nullptr},
-      {"sensor", "sea_level_pressure", "Sea-level pressure", "pressure", "mbar",
-       "{{ value_json.sea_level }}", nullptr},
+      // No "pressure" device class on purpose: with it, HA converts to the unit system's unit (inHg in
+      // US installs) and MQTT discovery can't suggest another. Without it HA shows mbar, as sent.
+      {"sensor", "pressure", "Pressure", nullptr, "mbar", "{{ value_json.pressure }}", "mdi:gauge"},
+      {"sensor", "sea_level_pressure", "Sea-level pressure", nullptr, "mbar",
+       "{{ value_json.sea_level }}", "mdi:gauge"},
       {"sensor", "temperature", "Temperature", "temperature", "\xC2\xB0" "C",
        "{{ value_json.temperature }}", nullptr},
       {"sensor", "humidity", "Humidity", "humidity", "%", "{{ value_json.humidity }}", nullptr},
@@ -99,13 +102,23 @@ void publishDiscovery() {
     }
     if (e.icon) d["icon"] = e.icon;
     if (strcmp(e.key, "pressure_rate") == 0) d["suggested_display_precision"] = 2;
+    if (strcmp(e.unit ? e.unit : "", "mbar") == 0) d["suggested_display_precision"] = 1;
     addDevice(d);
-    publishJson(prefix + "/" + e.comp + "/pressuremon_" + deviceId + "/" + e.key + "/config", d,
+    publishJson(prefix + "/" + e.comp + "/" MQTT_PREFIX "_" + deviceId + "/" + e.key + "/config", d,
                 true);
+    // Remove the same entity announced under the name used before the rename
+    mqtt.publish((prefix + "/" + e.comp + "/" OLD_MQTT_PREFIX "_" + deviceId + "/" + e.key + "/config").c_str(), "",
+                 true);
   }
 
-  // Remove the entity used by earlier firmware
-  mqtt.publish((prefix + "/sensor/pressuremon_" + deviceId + "/alert_state/config").c_str(), "", true);
+  // Remove entities used by earlier firmware
+  mqtt.publish((prefix + "/sensor/" OLD_MQTT_PREFIX "_" + deviceId + "/alert_state/config").c_str(), "", true);
+  mqtt.publish((prefix + "/event/" OLD_MQTT_PREFIX "_" + deviceId + "/alert_event/config").c_str(), "", true);
+  if (base == String(MQTT_PREFIX "/") + deviceId) {  // default base: clear the old retained state/status
+    String old = String(OLD_MQTT_PREFIX "/") + deviceId;
+    mqtt.publish((old + "/state").c_str(), "", true);
+    mqtt.publish((old + "/status").c_str(), "", true);
+  }
 
   // Event entity: fires on every alert, easy to use as an automation trigger
   JsonDocument d;
@@ -123,7 +136,7 @@ void publishDiscovery() {
   types.add("cleared");
   types.add("test");
   addDevice(d);
-  publishJson(prefix + "/event/pressuremon_" + deviceId + "/alert_event/config", d, true);
+  publishJson(prefix + "/event/" MQTT_PREFIX "_" + deviceId + "/alert_event/config", d, true);
   Serial.println("[mqtt] discovery published");
 }
 
@@ -135,7 +148,7 @@ void loadCfg() {
   user = cfg.mqttUser;
   pass = cfg.mqttPass;
   prefix = cfg.mqttPrefix;
-  base = cfg.mqttBase.length() ? cfg.mqttBase : String("pressuremon/") + deviceId;
+  base = cfg.mqttBase.length() ? cfg.mqttBase : String(MQTT_PREFIX "/") + deviceId;
   devName = cfg.deviceName;
 }
 
@@ -183,6 +196,7 @@ void loop() {
     loadCfg();
     if (enabled) mqtt.setServer(host.c_str(), port);  // host String stays alive (static)
     lastAttempt = 0;
+    retryMs = 15000;
     setStatus(enabled ? "connecting" : "disabled");
   }
 
@@ -199,17 +213,19 @@ void loop() {
 
   if (!mqtt.connected()) {
     isConnected = false;
-    if (lastAttempt && millis() - lastAttempt < 15000) return;
+    if (lastAttempt && millis() - lastAttempt < retryMs) return;
     lastAttempt = millis();
-    String cid = "pressuremon-" + deviceId;
+    String cid = MQTT_PREFIX "-" + deviceId;
     String will = base + "/status";
     bool ok = mqtt.connect(cid.c_str(), user.length() ? user.c_str() : nullptr,
                            user.length() ? pass.c_str() : nullptr, will.c_str(), 0, true,
                            "offline");
     if (!ok) {
-      setStatus("connect failed (rc=" + String(mqtt.state()) + ")");
+      retryMs = retryMs * 2 > 300000 ? 300000 : retryMs * 2;
+      setStatus("connect failed (rc=" + String(mqtt.state()) + "), retry in " + String(retryMs / 1000) + " s");
       return;
     }
+    retryMs = 15000;
     mqtt.publish(will.c_str(), "online", true);
     mqtt.subscribe((prefix + "/status").c_str());
     discoveryPending = true;
@@ -249,11 +265,14 @@ void loop() {
     JsonDocument d;
     d["event_type"] = Notify::eventType(ev);
     d["rule"] = ev.rule;
-    d["rule_type"] = ev.isLevel ? "level" : "rate";
+    d["rule_type"] = !ev.isLevel ? "rate" : (ev.metric == 1 ? "temp" : (ev.metric == 2 ? "hum" : "level"));
+    d["priority"] = ev.priority;  // ntfy-style 1..5; the HA blueprint uses it for critical alerts
     d["reminder"] = ev.kind == AlertKind::Reminder;
     d["value"] = ev.value;
     d["threshold"] = ev.threshold;
     d["pressure"] = ev.pressure;
+    if (!isnan(ev.tempC)) d["temperature"] = ev.tempC;
+    if (!isnan(ev.humidity)) d["humidity"] = ev.humidity;
     d["window_min"] = ev.windowMin;
     d["title"] = Notify::title(ev, devName);
     d["message"] = Notify::message(ev);

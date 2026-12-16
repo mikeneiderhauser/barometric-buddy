@@ -20,6 +20,18 @@
 #ifndef I2C_SCL_PIN
 #define I2C_SCL_PIN 9
 #endif
+// Setup network (AP) WPA2 password for new / factory-reset units (8-63 chars). Override per machine in
+// platformio_local.ini ([local] build_flags) to use your own.
+#ifndef DEFAULT_AP_PASS
+#define DEFAULT_AP_PASS "barobuddy"
+#endif
+// Product name (UI, setup network, default device name, MQTT / Home Assistant ids)
+#define PRODUCT_NAME "Barometric Buddy"
+#define MQTT_PREFIX "barobuddy"     // topics barobuddy/<id>/..., HA ids barobuddy_<id>_...
+#define OLD_MQTT_PREFIX "pressuremon"  // before the rename: its retained topics are cleared on connect
+#define AP_PREFIX "BarometricBuddy-"  // setup network SSID: BarometricBuddy-<id>
+#define HOST_PREFIX "barobuddy-"      // mDNS / DHCP hostname: barobuddy-<id>.local
+#define ONBOARD_HOST "barobuddy"      // extra mDNS name (barobuddy.local) until the unit is set up
 // Onboard status LED: S3 devkits/clones have a WS2812 RGB LED on GPIO 48 (some boards need the "RGB"
 // solder bridge closed); classic ESP32 devkits have a single-colour LED on GPIO 2.
 #ifndef LED_PIN_DEFAULT
@@ -36,7 +48,6 @@ static constexpr int PIN_BOOT_BTN = 0;   // hold 6 s at runtime = factory reset 
 
 // ---- Timing ----
 static constexpr uint32_t SAMPLE_INTERVAL_MS = 10000;      // sensor read
-static constexpr uint32_t FLUSH_INTERVAL_MS = 10UL * 60UL * 1000UL;  // history -> flash
 
 // ---- Locks ----
 extern SemaphoreHandle_t fsMutex;   // LittleFS access

@@ -1,5 +1,5 @@
-// ESP32 / ESP32-S3 barometric pressure monitor
-// - Samples AHT20 + BMP280 every 10 s, stores 1-minute averages
+// Barometric Buddy: ESP32 / ESP32-S3 barometric pressure monitor
+// - Samples a BME280, AHT20 + BMP280 or BMP280 every 10 s, stores 1-minute averages
 // - Computes pressure rate (mbar/hr) on-device; configurable alert rules (rate and level)
 // - Web dashboard + settings, setup portal, OTA updates
 // - History on internal flash (LittleFS)
@@ -10,17 +10,20 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <time.h>
 
 #include <vector>
 
 #include "AlertEngine.h"
 #include "Config.h"
+#include "Geo.h"
 #include "History.h"
 #include "Led.h"
 #include "MqttHA.h"
 #include "Net.h"
 #include "Notify.h"
+#include "Peers.h"
 #include "Sensors.h"
 #include "Shared.h"
 #include "WebUI.h"
@@ -139,7 +142,7 @@ void finishMinute(uint32_t minute) {
   live.rateValid = valid;
   if (valid) live.rate = rate;
 
-  AlertEngine::evaluate(now, r.p, seaLevelFrom(r.p, cfg.altitudeM));
+  AlertEngine::evaluate(now, r.p, seaLevelFrom(r.p, cfg.altitudeM), r.tc, r.rh);
   MqttHA::publishState();
 }
 
@@ -184,8 +187,9 @@ void systemMessages() {
     String txt;
     if (updated) txt = "Firmware updated to " FW_VERSION " (was " + prevFw + "). ";
     else txt = "Firmware " FW_VERSION ". ";
-    txt += "Restart: " + String(why) + ". IP " + WiFi.localIP().toString() + ", Wi-Fi " +
-           String(WiFi.RSSI()) + " dBm. Sensor: " + Sensors::describe() + ".";
+    txt += "Restart: " + String(why) + ". ";
+    if (!cfg.hideNet) txt += "IP " + WiFi.localIP().toString() + ", Wi-Fi " + String(WiFi.RSSI()) + " dBm. ";
+    txt += "Sensor: " + Sensors::describe() + ".";
     Notify::system(updated ? "Firmware updated" : "Started", txt, abnormal ? 4 : 2,
                    abnormal ? "warning" : (updated ? "package" : "arrows_counterclockwise"));
   }
@@ -222,11 +226,51 @@ void systemMessages() {
   }
 }
 
+// ---- Daily summary at cfg.summaryHour (local time) ----
+int lastSummaryYday = -1;
+
+void dailySummary(uint32_t now) {
+  if (!cfg.summaryOn) return;
+  time_t t = now;
+  struct tm lt;
+  localtime_r(&t, &lt);
+  if (lt.tm_hour != cfg.summaryHour || lt.tm_yday == lastSummaryYday) return;
+  lastSummaryYday = lt.tm_yday;
+  History::Stats s = History::stats(now - 86400, now);
+  if (s.n < 60 || isnan(s.pMin)) return;  // less than an hour of data: nothing worth summarising
+  auto hm = [](uint32_t e) {
+    time_t x = e;
+    struct tm m;
+    localtime_r(&x, &m);
+    char b[8];
+    strftime(b, sizeof(b), "%H:%M", &m);
+    return String(b);
+  };
+  auto f = [](float c) { return c * 9.0f / 5.0f + 32.0f; };
+  String txt = "Last 24 h: pressure " + String(s.pMin, 1) + " (" + hm(s.pMinT) + ") to " + String(s.pMax, 1) +
+               " mbar (" + hm(s.pMaxT) + "), now " + String(live.pressure, 1) + ".";
+  float r3;
+  if (History::computeRate(now, 180, r3)) {
+    float d = r3 * 3;
+    txt += " 3 h: " + String(fabsf(d) < 0.1f ? "steady" : (d > 0 ? "rising " : "falling ") + String(fabsf(d), 1) + " mbar") + ".";
+  }
+  if (!isnan(s.tMin)) {
+    char b[80];
+    snprintf(b, sizeof(b), " Temp %.1f to %.1f \xC2\xB0" "C (%.0f to %.0f \xC2\xB0" "F).", s.tMin, s.tMax, f(s.tMin), f(s.tMax));
+    txt += b;
+  }
+  if (!isnan(s.hMin)) txt += " Humidity " + String(s.hMin, 0) + " to " + String(s.hMax, 0) + " %.";
+  if (live.rateValid) txt += " Alerts: " + AlertEngine::activeNames() + ".";
+  Notify::summary(txt);
+}
+
 void checkBootButton() {
   if (digitalRead(PIN_BOOT_BTN) == LOW) {
     if (!bootBtnDownMs) bootBtnDownMs = millis();
     if (millis() - bootBtnDownMs > 6000) {
       Serial.println("[main] BOOT held 6 s: factory reset");
+      History::clearAll();
+      Geo::forget();
       ConfigStore::factoryReset();
       delay(200);
       ESP.restart();
@@ -240,7 +284,7 @@ void checkBootButton() {
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Serial.printf("\n[main] Pressure Monitor %s (%s, SDA=%d SCL=%d)\n", FW_VERSION, FW_ENV, PIN_I2C_SDA,
+  Serial.printf("\n[main] " PRODUCT_NAME " %s (%s, SDA=%d SCL=%d)\n", FW_VERSION, FW_ENV, PIN_I2C_SDA,
                 PIN_I2C_SCL);
 
   fsMutex = xSemaphoreCreateMutex();
@@ -258,16 +302,36 @@ void setup() {
   Notify::begin();
   MqttHA::begin();
   Net::begin();
+  Geo::begin();
+  Peers::begin();
   WebUI::begin();
 
   sample();
   lastSampleMs = millis();
   lastFlushMs = millis();
+
+  // Watchdog on the main loop too: a hung network call reboots the unit instead of leaving it dead.
+  // 30 s leaves room for the blocking MQTT connect (5 s) and history flushes. The same timeout
+  // applies to the other watched tasks (AsyncTCP).
+  esp_task_wdt_config_t wdt = {};
+  wdt.timeout_ms = 30000;
+  wdt.idle_core_mask = 0;
+#if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0
+  wdt.idle_core_mask |= 1;
+#endif
+#if CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 && !CONFIG_FREERTOS_UNICORE
+  wdt.idle_core_mask |= 2;
+#endif
+  wdt.trigger_panic = true;
+  esp_task_wdt_reconfigure(&wdt);
+  enableLoopWDT();  // the Arduino core feeds it after each loop()
 }
 
 void loop() {
   Net::loop();
   MqttHA::loop();
+  Geo::loop();
+  Peers::loop();
   checkBootButton();
   systemMessages();
 
@@ -295,10 +359,12 @@ void loop() {
       currentMinute = minute;
     }
 
-    if (millis() - lastFlushMs >= FLUSH_INTERVAL_MS) {
+    if (millis() - lastFlushMs >= (uint32_t)cfg.flushMin * 60000UL) {
       lastFlushMs = millis();
       History::flush();
     }
+
+    dailySummary(now);
 
     if (now / 86400 != lastPruneDay) {
       lastPruneDay = now / 86400;

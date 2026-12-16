@@ -8,15 +8,18 @@
 #include <time.h>
 
 #include <memory>
+#include <vector>
 #include <sdkconfig.h>
 
 #include "AlertEngine.h"
 #include "Config.h"
+#include "Geo.h"
 #include "History.h"
 #include "Led.h"
 #include "MqttHA.h"
 #include "Net.h"
 #include "Notify.h"
+#include "Peers.h"
 #include "Sensors.h"
 #include "Shared.h"
 #include "web_ui.h"  // generated from web/index.html by tools/embed_ui.py
@@ -24,6 +27,7 @@
 namespace {
 AsyncWebServer server(80);
 bool uploadAuthorized = false;
+bool uploadForbidden = false;
 bool uploadWrongChip = false;  // image built for another chip (e.g. S3 firmware on a classic ESP32)
 
 // The app image header (esp_image_header_t) holds the target chip id at bytes 12-13.
@@ -45,17 +49,109 @@ String adminPass() {
   return cfg.adminPass;
 }
 
+// Login lockout (like net2rf-led): 5 wrong passwords from one address lock it out for 30 s.
+// Only the AsyncTCP task calls these, so no lock is needed.
+struct AuthFails {
+  uint32_t ip = 0;
+  uint8_t n = 0;
+  uint32_t untilMs = 0, lastMs = 0;
+};
+AuthFails fails[8];
+constexpr uint8_t MAX_FAILS = 5;
+constexpr uint32_t LOCK_MS = 30000;
+
+AuthFails* failsFor(uint32_t ip, bool create) {
+  AuthFails* oldest = &fails[0];
+  for (AuthFails& f : fails) {
+    if (f.ip == ip && f.n) return &f;
+    if (f.lastMs < oldest->lastMs) oldest = &f;
+  }
+  if (!create) return nullptr;
+  *oldest = AuthFails();
+  oldest->ip = ip;
+  return oldest;
+}
+
+// Seconds this address is still locked out, 0 if not.
+uint32_t lockedFor(AsyncWebServerRequest* r) {
+  AuthFails* f = failsFor(r->client()->remoteIP(), false);
+  if (!f || !f->untilMs) return 0;
+  int32_t left = (int32_t)(f->untilMs - millis());
+  if (left <= 0) {
+    *f = AuthFails();  // lock expired: start counting again
+    return 0;
+  }
+  return (left + 999) / 1000;
+}
+
+// Checks the password; counts a wrong one (a request without credentials is the browser asking).
+bool passwordOk(AsyncWebServerRequest* r, const String& pass) {
+  uint32_t ip = r->client()->remoteIP();
+  if (r->authenticate("admin", pass.c_str())) {
+    if (AuthFails* f = failsFor(ip, false)) *f = AuthFails();
+    return true;
+  }
+  if (r->hasHeader("Authorization")) {
+    AuthFails* f = failsFor(ip, true);
+    f->lastMs = millis();
+    if (++f->n >= MAX_FAILS) {
+      f->untilMs = millis() + LOCK_MS;
+      Serial.printf("[web] %s locked out for %lu s after %u wrong passwords\n",
+                    r->client()->remoteIP().toString().c_str(), (unsigned long)(LOCK_MS / 1000), f->n);
+    }
+  }
+  return false;
+}
+
+void sendLocked(AsyncWebServerRequest* r, uint32_t secs) {
+  AsyncWebServerResponse* resp = r->beginResponse(
+      429, "application/json", "{\"ok\":false,\"error\":\"too many wrong passwords, try again shortly\"}");
+  resp->addHeader("Retry-After", String(secs));
+  r->send(resp);
+}
+
 // Basic auth (user "admin") when an admin password is set.
 bool checkAuth(AsyncWebServerRequest* r) {
   String pass = adminPass();
   if (pass.isEmpty()) return true;
-  if (r->authenticate("admin", pass.c_str())) return true;
+  if (uint32_t s = lockedFor(r)) {
+    sendLocked(r, s);
+    return false;
+  }
+  if (passwordOk(r, pass)) return true;
+  if (uint32_t s = lockedFor(r)) {  // that was the 5th wrong one
+    sendLocked(r, s);
+    return false;
+  }
   r->requestAuthentication();
   return false;
 }
 
+// Host the request was addressed to is one of ours (IP, setup AP, barobuddy-<id>[.local/.lan...]).
+// Blocks DNS rebinding: an attacker's domain pointed at our IP carries the attacker's Host header.
+bool hostAllowed(AsyncWebServerRequest* r) {
+  String h = r->host();
+  int colon = h.indexOf(':');
+  if (colon >= 0) h = h.substring(0, colon);
+  h.toLowerCase();
+  if (h.isEmpty()) return true;  // HTTP/1.0 clients; browsers always send Host
+  return h == Net::ip() || h == "192.168.4.1" || h == WiFi.softAPIP().toString() ||
+         h.startsWith(Net::hostname()) || h == ONBOARD_HOST || h == ONBOARD_HOST ".local";
+}
+
+// Every request that reads settings or changes something: our Host, plus (for changes) the X-PM
+// header. Browsers can't add a custom header cross-site without a CORS preflight, which we never
+// approve, so a malicious page can't reset, reconfigure or flash the device. Then basic auth.
+bool guard(AsyncWebServerRequest* r, bool changes) {
+  if (!hostAllowed(r) || (changes && !r->hasHeader("X-PM"))) {
+    r->send(403, "application/json", "{\"ok\":false,\"error\":\"forbidden\"}");
+    return false;
+  }
+  return checkAuth(r);
+}
+
 void collectBody(AsyncWebServerRequest* r, uint8_t* data, size_t len, size_t index, size_t total) {
-  if (total > 8192) return;
+  if (total > 16384) return;  // settings with 12 rules are ~6 KB
   if (index == 0) {
     r->_tempObject = malloc(total + 1);
     if (!r->_tempObject) return;
@@ -110,9 +206,17 @@ void handleStatus(AsyncWebServerRequest* r) {
   putNum(d, "seaLevel", live.seaLevel, 2);
   putNum(d, "temp", live.tempC, 1);
   putNum(d, "hum", live.humidity, 1);
+  d["tempF"] = cfg.tempF;
+  d["alt"] = cfg.altitudeM;
+  Geo::statusJson(d["geo"].to<JsonObject>());
   d["rateValid"] = live.rateValid;
   if (live.rateValid) putNum(d, "rate", live.rate, 3);
   else d["rate"] = nullptr;
+  {
+    // 3-hour pressure tendency (the classic barometer reading), as the change over 3 h in mbar
+    float r3;
+    if (timeValid() && History::computeRate(nowEpoch(), 180, r3)) putNum(d, "tend3h", r3 * 3, 2);
+  }
   d["active"] = AlertEngine::activeNames();
   AlertEngine::rulesJson(d["rules"].to<JsonArray>());
   d["mqtt"] = MqttHA::status();
@@ -134,7 +238,7 @@ void handleHistory(AsyncWebServerRequest* r) {
   uint32_t hours = 24;
   if (r->hasParam("hours")) hours = r->getParam("hours")->value().toInt();
   if (hours < 1) hours = 1;
-  if (hours > 24 * 365) hours = 24 * 365;
+  if (hours > 24 * 31) hours = 24 * 31;  // chart reads day files in this task; longer ranges: CSV export
   AsyncResponseStream* resp = r->beginResponseStream("application/json");
   if (!timeValid()) {
     resp->print("{\"t\":[],\"p\":[],\"tc\":[],\"rh\":[]}");
@@ -156,7 +260,7 @@ struct ExportState {
 };
 
 void csvLine(ExportState& st, const HistRec& rec) {
-  char utc[24], local[24], line[128];
+  char utc[24], local[24], line[160];
   time_t t = rec.t;
   struct tm tmv;
   gmtime_r(&t, &tmv);
@@ -168,12 +272,13 @@ void csvLine(ExportState& st, const HistRec& rec) {
     if (isnan(v)) out[0] = 0;
     else snprintf(out, n, "%.*f", dec, v);
   };
-  char p[16], s[16], tc[16], rh[16];
+  char p[16], s[16], tc[16], tf[16], rh[16];
   num(p, sizeof(p), rec.p, 2);
   num(s, sizeof(s), sl, 2);
   num(tc, sizeof(tc), rec.tc, 1);
+  num(tf, sizeof(tf), rec.tc * 9.0f / 5.0f + 32.0f, 1);
   num(rh, sizeof(rh), rec.rh, 1);
-  snprintf(line, sizeof(line), "%lu,%s,%s,%s,%s,%s,%s\n", (unsigned long)rec.t, utc, local, p, s, tc, rh);
+  snprintf(line, sizeof(line), "%lu,%s,%s,%s,%s,%s,%s,%s\n", (unsigned long)rec.t, utc, local, p, s, tc, tf, rh);
   st.carry += line;
   st.lastT = rec.t;
 }
@@ -183,7 +288,7 @@ bool csvRefill(ExportState& st) {
   HistRec buf[32];
   if (st.header) {
     st.header = false;
-    st.carry += "epoch,time_utc,time_local,pressure_mbar,sea_level_mbar,temperature_c,humidity_pct\n";
+    st.carry += "epoch,time_utc,time_local,pressure_mbar,sea_level_mbar,temperature_c,temperature_f,humidity_pct\n";
     return true;
   }
   while (!st.filesDone) {
@@ -250,21 +355,21 @@ void handleExport(AsyncWebServerRequest* r) {
   localtime_r(&t, &tmv);
   char date[12];
   strftime(date, sizeof(date), "%Y%m%d", &tmv);
-  snprintf(name, sizeof(name), "attachment; filename=\"pressuremon-%s-%s.csv\"", deviceId.c_str(), date);
+  snprintf(name, sizeof(name), "attachment; filename=\"barobuddy-%s-%s.csv\"", deviceId.c_str(), date);
   resp->addHeader("Content-Disposition", name);
   resp->addHeader("Cache-Control", "no-store");
   r->send(resp);
 }
 
 void handleGetConfig(AsyncWebServerRequest* r) {
-  if (!checkAuth(r)) return;
+  if (!guard(r, false)) return;
   JsonDocument d;
   ConfigStore::toJson(d, false);
   sendJson(r, d);
 }
 
 void handlePostConfig(AsyncWebServerRequest* r) {
-  if (!checkAuth(r)) return;
+  if (!guard(r, true)) return;
   if (!r->_tempObject) {
     r->send(400, "application/json", "{\"ok\":false,\"error\":\"empty body\"}");
     return;
@@ -276,6 +381,8 @@ void handlePostConfig(AsyncWebServerRequest* r) {
   }
   bool wifiChanged = false, netChanged = false;
   ConfigStore::fromJson(in.as<JsonVariantConst>(), false, wifiChanged, netChanged);
+  // Saved from the home network (not the setup AP): the unit is set up, so it stops claiming barobuddy.local
+  if (r->client() && r->client()->localIP() != WiFi.softAPIP() && Net::staConnected()) Net::markSetupDone();
   bool saved = ConfigStore::save();
   if (wifiChanged) g_requestReboot = true;
   else g_requestReconfigure = true;
@@ -285,8 +392,115 @@ void handlePostConfig(AsyncWebServerRequest* r) {
   sendJson(r, out, saved ? 200 : 500);
 }
 
+// ---- File browser: list, download, delete (LittleFS) ----
+bool safePath(const String& p) {
+  return p.length() > 1 && p.length() < 64 && p[0] == '/' && p.indexOf("..") < 0 && p.indexOf('\\') < 0;
+}
+
+void listDir(const char* dir, JsonArray out) {
+  File d = LittleFS.open(dir);
+  if (!d || !d.isDirectory()) return;
+  std::vector<String> subdirs;
+  for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+    String path = String(dir) + (strcmp(dir, "/") ? "/" : "") + f.name();
+    if (f.isDirectory()) subdirs.push_back(path);
+    else {
+      JsonObject o = out.add<JsonObject>();
+      o["path"] = path;
+      o["size"] = f.size();
+    }
+    f.close();
+  }
+  d.close();
+  for (const String& s : subdirs) listDir(s.c_str(), out);
+}
+
+void handleFiles(AsyncWebServerRequest* r) {
+  if (!guard(r, false)) return;
+  JsonDocument d;
+  {
+    Lock l(fsMutex);
+    listDir("/", d["files"].to<JsonArray>());
+    d["used"] = LittleFS.usedBytes();
+    d["total"] = LittleFS.totalBytes();
+  }
+  d["secrets"] = !adminPass().isEmpty();  // config.json downloads include passwords only with a login
+  sendJson(r, d);
+}
+
+struct FileState {
+  String path;
+  size_t offset = 0;
+};
+
+// GET /api/file?path=/x. config.json is generated from the live settings: passwords and tokens are
+// included only when an admin password is set (otherwise anyone on the network could read them).
+void handleFile(AsyncWebServerRequest* r) {
+  if (!guard(r, false)) return;
+  String path = r->hasParam("path") ? r->getParam("path")->value() : String();
+  if (!safePath(path)) {
+    r->send(400, "application/json", "{\"ok\":false,\"error\":\"bad path\"}");
+    return;
+  }
+  String base = path.substring(path.lastIndexOf('/') + 1);
+  char disp[112];
+  if (path == "/config.json") {
+    JsonDocument doc;
+    ConfigStore::toJson(doc, !adminPass().isEmpty());
+    doc["_backup"] = String("barobuddy ") + deviceId + " " + FW_VERSION;
+    String s;
+    serializeJsonPretty(doc, s);
+    AsyncWebServerResponse* resp = r->beginResponse(200, "application/json", s);
+    snprintf(disp, sizeof(disp), "attachment; filename=\"barobuddy-%s-settings.json\"", deviceId.c_str());
+    resp->addHeader("Content-Disposition", disp);
+    resp->addHeader("Cache-Control", "no-store");
+    r->send(resp);
+    return;
+  }
+  {
+    Lock l(fsMutex);
+    if (!LittleFS.exists(path)) {
+      r->send(404, "application/json", "{\"ok\":false,\"error\":\"not found\"}");
+      return;
+    }
+  }
+  auto st = std::make_shared<FileState>();
+  st->path = path;
+  AsyncWebServerResponse* resp = r->beginChunkedResponse(
+      "application/octet-stream", [st](uint8_t* out, size_t maxLen, size_t) -> size_t {
+        Lock l(fsMutex);  // per chunk, so flushes and other requests aren't held up
+        File f = LittleFS.open(st->path, "r");
+        if (!f) return 0;
+        size_t n = 0;
+        if (f.seek(st->offset)) n = f.read(out, maxLen > 2048 ? 2048 : maxLen);
+        f.close();
+        st->offset += n;
+        return n;
+      });
+  snprintf(disp, sizeof(disp), "attachment; filename=\"%s-%s\"", deviceId.c_str(), base.c_str());
+  resp->addHeader("Content-Disposition", disp);
+  resp->addHeader("Cache-Control", "no-store");
+  r->send(resp);
+}
+
+// POST /api/file/delete?path=/h/<day>.bin. Only history day files: settings have factory reset.
+void handleFileDelete(AsyncWebServerRequest* r) {
+  if (!guard(r, true)) return;
+  String path = r->hasParam("path") ? r->getParam("path")->value() : String();
+  if (!safePath(path) || !path.startsWith("/h/") || !path.endsWith(".bin")) {
+    r->send(400, "application/json", "{\"ok\":false,\"error\":\"only history files (/h/*.bin) can be deleted\"}");
+    return;
+  }
+  bool ok;
+  {
+    Lock l(fsMutex);
+    ok = LittleFS.remove(path);
+  }
+  r->send(ok ? 200 : 404, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"not found\"}");
+}
+
 void handleScan(AsyncWebServerRequest* r) {
-  if (!checkAuth(r)) return;
+  if (!guard(r, false)) return;
   // The scan itself runs in the main loop (Net); this only requests one and returns the cached list.
   if (r->hasParam("start")) Net::requestScan();
   JsonDocument d;
@@ -295,7 +509,7 @@ void handleScan(AsyncWebServerRequest* r) {
 }
 
 void handleTest(AsyncWebServerRequest* r) {
-  if (!checkAuth(r)) return;
+  if (!guard(r, true)) return;
   AlertEvent ev{};
   ev.kind = AlertKind::Test;
   ev.priority = r->hasParam("urgent") ? 5 : 3;  // urgent: check the phone breaks through Do Not Disturb
@@ -328,28 +542,62 @@ void begin() {
     r->send(resp);
   });
 
+  // API docs: Swagger UI from a CDN (needs internet in the browser) over the embedded OpenAPI file
+  server.on("/api/openapi.yaml", HTTP_GET, [](AsyncWebServerRequest* r) {
+    AsyncWebServerResponse* resp =
+        r->beginResponse(200, "application/yaml", OPENAPI_YAML_GZ, OPENAPI_YAML_GZ_LEN);
+    resp->addHeader("Content-Encoding", "gzip");
+    r->send(resp);
+  });
+  server.on("/api/docs", HTTP_GET, [](AsyncWebServerRequest* r) {
+    r->send(200, "text/html", R"HTML(<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>)HTML" PRODUCT_NAME R"HTML( API</title>
+<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"></head><body>
+<div id="ui"><p style="font-family:sans-serif;padding:20px">Loading Swagger UI from unpkg.com. Without internet
+access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></div>
+<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>window.onload=()=>SwaggerUIBundle({url:'/api/openapi.yaml',dom_id:'#ui',
+ requestInterceptor:q=>{if(q.method&&q.method!='GET')q.headers['X-PM']='1';return q}});</script>
+</body></html>)HTML");
+  });
+
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/history", HTTP_GET, handleHistory);
+  server.on("/api/peers", HTTP_GET, [](AsyncWebServerRequest* r) {  // public, like /api/status
+    JsonDocument d;
+    Peers::json(d["units"].to<JsonArray>());
+    sendJson(r, d);
+  });
   server.on("/api/export.csv", HTTP_GET, handleExport);
   server.on("/api/config", HTTP_GET, handleGetConfig);
   server.on("/api/config", HTTP_POST, handlePostConfig, nullptr, collectBody);
   server.on("/api/scan", HTTP_GET, handleScan);
+  server.on("/api/files", HTTP_GET, handleFiles);
+  server.on("/api/file", HTTP_GET, handleFile);
+  server.on("/api/file/delete", HTTP_POST, handleFileDelete);
   server.on("/api/test", HTTP_POST, handleTest);
+  server.on("/api/geo", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!guard(r, true)) return;
+    Geo::requestLookup();
+    sendOk(r);
+  });
 
   server.on("/api/reboot", HTTP_POST, [](AsyncWebServerRequest* r) {
-    if (!checkAuth(r)) return;
+    if (!guard(r, true)) return;
     g_requestReboot = true;
     sendOk(r);
   });
 
   server.on("/api/clear-history", HTTP_POST, [](AsyncWebServerRequest* r) {
-    if (!checkAuth(r)) return;
+    if (!guard(r, true)) return;
     History::clearAll();
     sendOk(r);
   });
 
   server.on("/api/factory-reset", HTTP_POST, [](AsyncWebServerRequest* r) {
-    if (!checkAuth(r)) return;
+    if (!guard(r, true)) return;
+    History::clearAll();  // a factory reset erases everything the unit has stored
+    Geo::forget();
     ConfigStore::factoryReset();
     g_requestReboot = true;
     sendOk(r);
@@ -359,8 +607,13 @@ void begin() {
   server.on(
       "/update", HTTP_POST,
       [](AsyncWebServerRequest* r) {
+        if (uploadForbidden) {
+          r->send(403, "application/json", "{\"ok\":false,\"error\":\"forbidden\"}");
+          return;
+        }
         if (!uploadAuthorized) {
-          r->requestAuthentication();
+          if (uint32_t s = lockedFor(r)) sendLocked(r, s);
+          else r->requestAuthentication();
           return;
         }
         if (uploadWrongChip) {
@@ -376,9 +629,20 @@ void begin() {
       [](AsyncWebServerRequest* r, const String& filename, size_t index, uint8_t* data, size_t len,
          bool final) {
         if (index == 0) {
+          uploadForbidden = !hostAllowed(r) || !r->hasHeader("X-PM");  // see guard()
           String pass = adminPass();
-          uploadAuthorized = pass.isEmpty() || r->authenticate("admin", pass.c_str());
+          uploadAuthorized = !uploadForbidden && (pass.isEmpty() || (!lockedFor(r) && passwordOk(r, pass)));
           if (!uploadAuthorized) return;
+          if (Update.isRunning()) {
+            Update.abort();  // an earlier upload was cut off; start over
+            Serial.println("[ota] aborted an unfinished update");
+          }
+          r->onDisconnect([]() {
+            if (Update.isRunning() && !Update.isFinished()) {
+              Update.abort();
+              Serial.println("[ota] upload interrupted, aborted");
+            }
+          });
           Serial.printf("[ota] receiving %s\n", filename.c_str());
           uploadWrongChip = !imageMatchesChip(data, len);
           if (uploadWrongChip) {

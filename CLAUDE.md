@@ -1,6 +1,7 @@
-# CLAUDE.md: Pressure Monitor firmware
+# CLAUDE.md: Barometric Buddy firmware
 
-Stand-alone ESP32-S3 barometric pressure monitor. It computes the pressure rate of change on the device,
+**Barometric Buddy** (name chosen 2026-12-16; repo folder is still `pressure-monitor`): stand-alone
+ESP32-S3 barometric pressure monitor. It computes the pressure rate of change on the device,
 alerts through configurable rules (ntfy, Home Assistant over MQTT, Discord, generic webhook), serves a
 web dashboard and settings UI, and keeps history on internal flash. It replaces a Home Assistant
 automation that alerted on fast pressure changes at a friend's house. Several units will be built and
@@ -19,7 +20,7 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
   LED patterns (RGB solder bridge still open), CSV export, OTA.
 - Target board: ESP32-S3 **N16R8** (16 MB flash, 8 MB octal PSRAM). **Confirmed 2026-12-16** on Mike's
   test board with esptool: ESP32-S3 (QFN56) rev v0.2, embedded 8 MB PSRAM, 16 MB quad flash (Boya),
-  CH343 USB-serial on COM6, MAC xx:xx:xx:59:15:cc, so device id `5915cc` (AP `PressureMon-5915cc`).
+  CH343 USB-serial on COM6, MAC xx:xx:xx:59:15:cc, so device id `5915cc` (AP `BarometricBuddy-5915cc`, host `barobuddy-5915cc.local`).
   An N8R2 would boot-loop with the OPI PSRAM setting (README "Other boards" has the changes).
 - Test board: ESP32-S3 with a **BME280** on I2C GPIO 8/9 (the same sensor as the old ESPHome unit,
   address 0x76). Also on hand: AHT20 + BMP280 combo board. BMP280-only is supported too.
@@ -59,6 +60,7 @@ Outputs in `.pio/build/<env>/`: `firmware.bin` (OTA upload via web UI) and
 
 Targets (`platformio.ini`; shared settings in `[env]` / `[common]`):
 - `esp32s3-n16r8`: main target, the only one in `default_envs`.
+- Board settings live in `[s3]` / `[classic]` (envs use `extends`).
 - `esp32dev`: classic ESP32 devkit (the old ESPHome unit's board), 4 MB flash, no PSRAM, I2C on GPIO 21/22,
   `partitions_4mb.csv`. **Don't build it unless Mike asks, or as part of pushing to GitHub** (CI should build
   both envs then). It has never been compiled; expect the 1.5 MB app slot to be the tight spot.
@@ -68,15 +70,19 @@ Targets (`platformio.ini`; shared settings in `[env]` / `[common]`):
 Build scripts follow Mike's net2rf-led repo (github.com/mikeneiderhauser/net2rf-led). Look there for
 conventions and reference implementations:
 - `tools/version.py`: `FW_VERSION` from `git describe` (`0.0.0-dev` without commits)
-- `tools/embed_ui.py`: gzips `web/index.html` into `src/web_ui.h`. **Edit `web/index.html`, never `web_ui.h`.**
+- `tools/embed_ui.py`: gzips `web/index.html` and `docs/openapi.yaml` into `src/web_ui.h`. **Edit `web/index.html`, never `web_ui.h`.**
 - `tools/merge_factory.py`: builds `firmware.factory.bin`
 - Platform is pinned to pioarduino `55.03.38-1`, same as net2rf-led.
-- `DEFAULT_NTFY_TOPIC` build flag pre-fills ntfy on new or factory-reset units
-  (currently `your_long_random_topic`).
-- `DEFAULT_NTFY_SYS_TOPIC` (fleet topic for system messages) is set only in the git-ignored
-  `platformio_local.ini` via the `[local] build_flags` hook, so its name stays out of the repo. Mike's
-  machine has one (`pressuremon_fleet_…`); CI/other machines build without it (system messages then go
-  to the alert topic).
+- **No default notification topics in any build** (Mike's decision 2026-12-16: a shared topic is
+  dangerous and messages carry IP info). ntfy starts disabled with empty topic and system topic; units
+  are configured in the UI or via `POST /api/config`. The `DEFAULT_NTFY_TOPIC` / `DEFAULT_NTFY_SYS_TOPIC`
+  build flags and the `-clean` envs were removed. Don't reintroduce pre-filled topics.
+- `cfg.hideNet` (key `hideNet`, default true): no IP / RSSI in notification text, ntfy `click` uses
+  `barobuddy-<id>.local`. Dashboard temperature chart has a °C/°F toggle stored in browser localStorage
+  (`bbChartUnit`), overriding `cfg.tempF` for the chart only.
+- `[local] build_flags` hook (git-ignored `platformio_local.ini`) remains for per-machine flags such as
+  `DEFAULT_AP_PASS`.
+- Default rules ("Rising fast" / "Falling fast", 1.5 mbar/hr) use priority 5; rules added in the UI start at 4.
 
 ## Architecture
 
@@ -89,8 +95,10 @@ conventions and reference implementations:
 | `Notify.*` | FreeRTOS task + queue sending ntfy (JSON publish), Discord, webhook with retries (no retry on 4xx except 429). `AlertKind::System` = ntfy-only device messages (`Notify::system`), triggered from `main.cpp` `systemMessages()`: startup/update (last fw in NVS `pm/fw`), warm-up done, sensor lost/back |
 | `MqttHA.*` | PubSubClient; HA discovery, retained state JSON, event entity; **main loop only** |
 | `Led.*` | status LED task (WS2812 via `rgbLedWrite`, or PWM); state priority OTA > alert > sensor fault > approaching > AP > connecting > normal; reads AlertEngine's lock-free LED summary |
-| `Net.*` | Wi-Fi scan runs in the main loop with cached results (`Net::requestScan`/`scanJson`); AP mode is always AP+STA so scanning doesn't switch modes. STA + fallback AP `PressureMon-<id>` with captive DNS, mDNS `pressuremon-<id>.local`, NTP |
-| `WebUI.*` | ESPAsyncWebServer: `/`, `/api/*`, `/update` (OTA); basic auth user `admin`. `/api/export.csv` streams via `beginChunkedResponse` (day files by offset, then `History::ramSince` for the unflushed tail) |
+| `Net.*` | Wi-Fi scan runs in the main loop with cached results (`Net::requestScan`/`scanJson`); AP mode is always AP+STA so scanning doesn't switch modes. STA + fallback AP `BarometricBuddy-<id>` with captive DNS, mDNS `barobuddy-<id>.local`, NTP |
+| `WebUI.*` | ESPAsyncWebServer: `/`, `/api/*`, `/update` (OTA); basic auth user `admin` (optional, not enforced). `guard(r, changes)` on every settings/action endpoint: Host must be ours (DNS rebinding) and POSTs need the `X-PM` header (CSRF; the page's `api()` adds it). `/api/export.csv` and `/api/file` stream via `beginChunkedResponse` (fsMutex per chunk). File browser `/api/files`, `/api/file` (`/config.json` is generated, secrets only with an admin password), `/api/file/delete` (only `/h/*.bin`). `/api/history` capped at 31 days (AsyncTCP task watchdog) |
+| `Peers.*` | Other units on the LAN (after net2rf-led peers, simplified): JSON heartbeat broadcast on UDP 42424 every 30 s (hello on connect, answered at once) with live readings; online < 90 s, forgotten after 10 min, max 16; `/api/peers`. mDNS also advertises `_barobuddy._tcp` (TXT id, fw). No alert dedupe (yet) |
+| `Geo.*` | Wi-Fi geolocation: after Wi-Fi + 20 s, weekly, or `/api/geo`. BSSIDs from `Net::geoAps` (scan cache, `_nomap` skipped) → BeaconDB (`considerIp:false`, then IP fallback on 404) → Open-Meteo elevation, in a short-lived task. Sets `cfg.altitudeM` when `cfg.altAuto` and accuracy ≤ 2 km (never from the IP fallback). Result kept in NVS `geo`. With any location (IP one too) it also fetches Open-Meteo current `pressure_msl` / `surface_pressure` every 30 min (`geo.wx` in status; dashboard shows the difference to the sensor's sea-level value) |
 | `Config.*` | `AppConfig` + alert rules, JSON in `/config.json` on LittleFS |
 | `web/index.html` | single-page UI, tabs: Dashboard; Rules; Connections (test button, ntfy, HA, Discord, webhook); System (status, Wi-Fi with scan list, Device, Status LED, CSV export, OTA, maintenance). Settings are three `form.cfg` forms, each POSTs only its own keys |
 
@@ -107,14 +115,34 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
   `g_requestReboot`. The main loop acts on both flags.
 
 ### Config / API conventions
+- Branding: `PRODUCT_NAME`, `AP_PREFIX`, `HOST_PREFIX`, `MQTT_PREFIX` ("barobuddy") in `src/Shared.h`.
+  On connect MqttHA clears the retained discovery/state topics of `OLD_MQTT_PREFIX` ("pressuremon").
+  A saved device name "Pressure Monitor" or MQTT base `pressuremon/<id>` (old defaults) become the new ones.
+- Onboarding name: while `cfg.setupDone` is false, Net adds the delegated mDNS host `barobuddy.local`
+  (IDF `mdns_delegate_hostname_add`). The first `/api/config` POST over the STA side (not the AP) sets
+  it; factory reset clears it; configs without the key count as set up if Wi-Fi is saved.
 - Short JSON keys (see `ConfigStore::toJson`). Secrets (`adminPass`, `wpass`, `ntfyToken`, `mqttPass`,
   `discUrl`): GET returns "" plus a `_has` map; POST "" keeps the saved value, "-" clears it.
 - Alert rules: `cfg.rules` (max 12). Format is in README "Alert rules". Rule ids are stable keys
   for AlertEngine state; `ConfigStore::setRules` assigns missing or duplicate ids.
 - Rate = least-squares slope in mbar/hr over the rule's window; needs ≥5 points and 80% window coverage.
+- Rule types `rate`, `level` (sea-level pressure), `temp` (°C), `hum` (%) — `AlertRule::isLevel` + `metric`
+  (0/1/2). `hold` (minutes): AlertEngine keeps `pendingSince` and only fires once the condition held that
+  long; status `rules[].pending`. Status `tend3h` = 3-hour change (rate over 180 min × 3), worded in the UI.
+- Daily summary: `cfg.summaryOn` / `summaryHour` (local), `main.cpp` `dailySummary()` from `History::stats`
+  over the RAM ring; `AlertKind::Summary` → ntfy alert topic (priority 2), Discord, webhook; not HA.
+- Login lockout: 5 wrong basic-auth passwords per client IP → 429 + Retry-After for 30 s (`WebUI.cpp`
+  `passwordOk` / `lockedFor`, AsyncTCP task only). `/api/docs` = Swagger UI from unpkg over
+  `/api/openapi.yaml`, which `tools/embed_ui.py` embeds from `docs/openapi.yaml`. **Keep `docs/openapi.yaml`
+  in sync with the API.**
 - Level rules use sea-level pressure (`cfg.altitudeM`); rate is the same for station or sea level.
 - Times are UTC epoch. Before NTP syncs, `main.cpp` keeps 1-minute records against uptime (`preSync`,
   24 h cap, 6 h without PSRAM) and backfills them with real times at sync; rate and alerts start then.
+- Setup AP is WPA2: `cfg.apPass` (key `apPass`, secret-style), default `DEFAULT_AP_PASS` ("barobuddy",
+  override in `platformio_local.ini`). Admin password stays optional (Mike's decision 2026-12-16).
+- `cfg.flushMin` (1–60, default 5): history RAM → flash interval. `cfg.tempF`: Fahrenheit first (both
+  units always shown). `cfg.geo` / `cfg.altAuto`: location lookup and altitude-from-location.
+- Main loop is on the task watchdog (30 s, `enableLoopWDT`); MQTT reconnect backs off 15 s → 5 min.
 - NTP: `cfg.ntpServer` (default pool.ntp.org) + time.google.com / time.nist.gov fallbacks, applied by
   `Net::applyTimezone()` (also on settings change). "Started" waits for the clock, max 30 s after Wi-Fi.
 
@@ -122,15 +150,20 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
 
 1. **Hardware bring-up and test** (above). Check `formatLocalTime`/TZ, the captive portal on iOS and
    Android, OTA, and the ntfy TLS (`setInsecure`) path.
-2. **Multiple units on one LAN**: agreed direction is independent units, no master. Add mDNS
-   advertising (`_pressuremon._tcp`) and a peers list on the dashboard. Optionally dedupe alerts:
-   the lowest online device id sends a combined alert, and others suppress while it's alive.
-   net2rf-led `src/peers.*` does similar mDNS + heartbeat + lowest-id election.
-3. GitHub Actions workflow building both envs (`esp32s3-n16r8`, `esp32dev`) and attaching the
-   `firmware.bin` / `firmware.factory.bin` of each to releases. First compile of `esp32dev` happens here
+2. **Multiple units on one LAN**: peers list done (2026-12-16, `Peers.*`). Still optional: dedupe
+   alerts (lowest online device id sends a combined alert, others suppress while it's alive), like
+   net2rf-led's lowest-id election.
+3. GitHub Actions workflow building both envs (`esp32s3-n16r8`, `esp32dev`) and attaching the `firmware.bin` / `firmware.factory.bin` of each to releases. First compile of `esp32dev` happens here
    unless Mike asks earlier.
-4. Web flasher page (like net2rf-led `docs/flash/`) for flashing units from a browser.
-5. Optional: Pushover destination, CA-bundle TLS verification,
+4. Web flasher page (like net2rf-led `flasher/`, ESP Web Tools manifest) for flashing units from a browser.
+5. **Firmware update check** once releases are on GitHub (Mike wants periodic checks). net2rf-led does it
+   in the browser (GitHub releases API → `POST /api/update/latest`, then the browser fetches the bin and
+   uploads it). A device-side daily check (HTTPS to the releases API, compare with `FW_VERSION`, ntfy
+   system message + dashboard banner) fits "units at other houses" better; installing stays a button.
+6. Ideas from net2rf-led: boot/reset history list, crash backtrace (`/api/crash`), heap/task stack view.
+   (API docs and login lockout done 2026-12-16.) Also from the idea list, not chosen yet: OTA rollback,
+   heartbeat/"still alive" message, notification quiet hours.
+7. Optional: Pushover destination, CA-bundle TLS verification,
    3D-printed enclosure (two chambers: board pocket + vented sensor chamber; the S3 devkit has no mounting holes).
 
 ## Notes on Mike's preferences

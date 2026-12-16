@@ -1,6 +1,7 @@
 #include "History.h"
 
 #include <LittleFS.h>
+#include <esp_task_wdt.h>
 
 #include <algorithm>
 #include <vector>
@@ -111,11 +112,13 @@ bool flush() {
   }
   if (out.empty()) return true;
 
+  // Records are written oldest first, so after a failure only the unwritten tail stays pending.
+  size_t written = 0;
   bool ok = true;
   {
     Lock l(fsMutex);
     size_t i = 0;
-    while (i < out.size()) {
+    while (ok && i < out.size()) {
       uint32_t day = out[i].t / 86400;
       size_t j = i;
       while (j < out.size() && out[j].t / 86400 == day) j++;
@@ -124,19 +127,26 @@ bool flush() {
         ok = false;
         break;
       }
+      // An earlier write cut short leaves a partial record; pad it out (t = 0 is skipped by readers)
+      // so the records after it stay aligned.
+      size_t partial = f.size() % sizeof(HistRec);
+      if (partial) {
+        static const uint8_t zeros[sizeof(HistRec)] = {};
+        f.write(zeros, sizeof(HistRec) - partial);
+      }
       size_t bytes = (j - i) * sizeof(HistRec);
-      if (f.write(reinterpret_cast<const uint8_t*>(&out[i]), bytes) != bytes) ok = false;
+      size_t w = f.write(reinterpret_cast<const uint8_t*>(&out[i]), bytes);
       f.close();
-      if (!ok) break;
+      written += w / sizeof(HistRec);
+      if (w != bytes) ok = false;
       i = j;
     }
   }
-  if (ok) {
+  if (written) {
     Lock l(dataMutex);
-    pending = pending >= out.size() ? pending - out.size() : 0;
-  } else {
-    Serial.println("[hist] flush failed");
+    pending = pending >= written ? pending - written : 0;
   }
+  if (!ok) Serial.println("[hist] flush failed");
   return ok;
 }
 
@@ -209,11 +219,27 @@ bool computeRate(uint32_t now, uint16_t windowMin, float& rate) {
   return true;
 }
 
-bool last(HistRec& out) {
+Stats stats(uint32_t fromT, uint32_t toT) {
+  Stats s;
   Lock l(dataMutex);
-  if (!cnt) return false;
-  out = at(cnt - 1);
-  return true;
+  for (size_t i = 0; i < cnt; i++) {
+    const HistRec& r = at(i);
+    if (r.t < fromT || r.t > toT) continue;
+    s.n++;
+    if (!isnan(r.p)) {
+      if (isnan(s.pMin) || r.p < s.pMin) { s.pMin = r.p; s.pMinT = r.t; }
+      if (isnan(s.pMax) || r.p > s.pMax) { s.pMax = r.p; s.pMaxT = r.t; }
+    }
+    if (!isnan(r.tc)) {
+      if (isnan(s.tMin) || r.tc < s.tMin) s.tMin = r.tc;
+      if (isnan(s.tMax) || r.tc > s.tMax) s.tMax = r.tc;
+    }
+    if (!isnan(r.rh)) {
+      if (isnan(s.hMin) || r.rh < s.hMin) s.hMin = r.rh;
+      if (isnan(s.hMax) || r.rh > s.hMax) s.hMax = r.rh;
+    }
+  }
+  return s;
 }
 
 size_t ramCount() {
@@ -259,6 +285,7 @@ void writeJson(Print& out, uint32_t fromT, uint32_t toT, size_t maxPoints) {
       readDay(day, [&](const HistRec& r) {
         if (r.t < ringOldest) addRec(r);
       });
+      esp_task_wdt_reset();  // AsyncTCP's task is on the 5 s task watchdog (no-op if not subscribed)
       vTaskDelay(1);
     }
   }

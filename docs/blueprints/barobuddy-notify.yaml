@@ -1,0 +1,69 @@
+blueprint:
+  name: Barometric Buddy alerts as Home Assistant notifications
+  description: >
+    Shows a Barometric Buddy's alerts, and optionally its test and "cleared" messages, as Home Assistant
+    notifications (the bell in the sidebar). Each rule keeps one notification: a new alert or its
+    "cleared" message replaces the previous one instead of piling up.
+  domain: automation
+  input:
+    alert_event:
+      name: Pressure alert event
+      description: The unit's "Pressure alert" event entity (MQTT).
+      selector:
+        entity:
+          filter:
+            - domain: event
+              integration: mqtt
+    include_tests:
+      name: Show test notifications
+      description: The "Send test notification" button on the device fires a test event.
+      default: true
+      selector:
+        boolean: {}
+    include_cleared:
+      name: Show "cleared" messages
+      description: Off removes the rule's notification when its alert clears instead.
+      default: true
+      selector:
+        boolean: {}
+
+mode: queued
+max: 10
+
+triggers:
+  - trigger: state
+    entity_id: !input alert_event
+
+variables:
+  include_tests: !input include_tests
+  include_cleared: !input include_cleared
+  etype: "{{ trigger.to_state.attributes.event_type | default('') }}"
+  # one notification per device and rule, so updates replace it
+  note_id: >
+    {{ ('barobuddy_' ~ trigger.entity_id ~ '_' ~ (trigger.to_state.attributes.rule | default('test')))
+       | slugify }}
+
+conditions:
+  # The entity going unavailable and back (device restart, HA restart) also changes its state
+  - condition: template
+    value_template: >
+      {{ trigger.from_state is not none
+         and trigger.from_state.state not in ['unavailable', 'unknown']
+         and trigger.to_state.state not in ['unavailable', 'unknown'] }}
+  - condition: template
+    value_template: "{{ etype != 'test' or include_tests }}"
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ etype == 'cleared' and not include_cleared }}"
+    then:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ note_id }}"
+    else:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ note_id }}"
+          title: "{{ trigger.to_state.attributes.title }}"
+          message: "{{ trigger.to_state.attributes.message }}"

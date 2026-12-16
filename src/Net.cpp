@@ -2,6 +2,7 @@
 
 #include <DNSServer.h>
 #include <ESPmDNS.h>
+#include <mdns.h>
 #include <WiFi.h>
 
 #include "Config.h"
@@ -15,6 +16,28 @@ DNSServer dns;
 const IPAddress AP_IP(192, 168, 4, 1);
 bool apOn = false;
 bool mdnsOn = false;
+bool onboardName = false;            // barobuddy.local currently advertised
+volatile bool setupDoneNow = false;  // set by markSetupDone (web task), handled in loop
+
+// barobuddy.local -> our IP while not set up (a delegated mDNS host; the main name stays barobuddy-<id>)
+void updateOnboardName() {
+  bool want;
+  {
+    Lock l(cfgMutex);
+    want = !cfg.setupDone;
+  }
+  want = want && mdnsOn && WiFi.status() == WL_CONNECTED;
+  if (onboardName) {
+    mdns_delegate_hostname_remove(ONBOARD_HOST);
+    onboardName = false;
+  }
+  if (!want) return;
+  mdns_ip_addr_t addr = {};
+  addr.addr.type = ESP_IPADDR_TYPE_V4;
+  addr.addr.u_addr.ip4.addr = (uint32_t)WiFi.localIP();
+  onboardName = mdns_delegate_hostname_add(ONBOARD_HOST, &addr) == ESP_OK;
+  if (onboardName) Serial.println("[net] also answering as " ONBOARD_HOST ".local until setup is saved");
+}
 bool haveSsid = false;
 uint32_t disconnectedSince = 0;
 uint32_t connectedSince = 0;
@@ -29,6 +52,7 @@ struct ScanEntry {
   bool open;
 };
 std::vector<ScanEntry> networks;
+std::vector<Net::GeoAp> geoList;
 SemaphoreHandle_t scanMutex = nullptr;
 volatile bool scanRequested = false;
 volatile bool scanning = false;
@@ -47,8 +71,15 @@ void scanLoop() {
       return;
     }
     std::vector<ScanEntry> found;
+    std::vector<Net::GeoAp> aps;
     for (int i = 0; i < n; i++) {
       String s = WiFi.SSID(i);
+      if (!s.endsWith("_nomap") && aps.size() < 20) {  // "_nomap": owner opted out of location services
+        Net::GeoAp a;
+        strlcpy(a.mac, WiFi.BSSIDstr(i).c_str(), sizeof(a.mac));
+        a.rssi = (int8_t)WiFi.RSSI(i);
+        aps.push_back(a);
+      }
       if (s.isEmpty()) continue;
       int32_t r = WiFi.RSSI(i);
       bool open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
@@ -61,6 +92,8 @@ void scanLoop() {
     {
       Lock l(scanMutex);
       networks.swap(found);
+      std::sort(aps.begin(), aps.end(), [](const Net::GeoAp& a, const Net::GeoAp& b) { return a.rssi > b.rssi; });
+      geoList.swap(aps);
     }
     lastScanDoneMs = millis();
     if (!lastScanDoneMs) lastScanDoneMs = 1;
@@ -85,11 +118,16 @@ void startAP() {
   // Always AP+STA: scanning needs the station interface, and switching modes later drops phones off the AP
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
-  WiFi.softAP(Net::apSsid().c_str());
+  String pass;
+  {
+    Lock l(cfgMutex);
+    pass = cfg.apPass;
+  }
+  WiFi.softAP(Net::apSsid().c_str(), pass.c_str());  // WPA2
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   dns.start(53, "*", AP_IP);
   apOn = true;
-  Serial.printf("[net] setup AP '%s' at http://192.168.4.1\n", Net::apSsid().c_str());
+  Serial.printf("[net] setup AP '%s' (WPA2) at http://192.168.4.1\n", Net::apSsid().c_str());
   scanRequested = true;  // have the network list ready when someone opens the setup page
 }
 
@@ -105,7 +143,7 @@ void stopAP() {
 
 namespace Net {
 
-String apSsid() { return "PressureMon-" + deviceId; }
+String apSsid() { return AP_PREFIX + deviceId; }
 String hostname() { return host; }
 bool apActive() { return apOn; }
 bool staConnected() { return WiFi.status() == WL_CONNECTED; }
@@ -151,9 +189,24 @@ void scanJson(JsonDocument& d) {
   }
 }
 
+void markSetupDone() {
+  {
+    Lock l(cfgMutex);
+    if (cfg.setupDone) return;
+    cfg.setupDone = true;
+  }
+  setupDoneNow = true;
+}
+
+uint32_t geoAps(std::vector<GeoAp>& out) {
+  Lock l(scanMutex);
+  out = geoList;
+  return lastScanDoneMs ? millis() - lastScanDoneMs : UINT32_MAX;
+}
+
 void begin() {
   scanMutex = xSemaphoreCreateMutex();
-  host = "pressuremon-" + deviceId;
+  host = HOST_PREFIX + deviceId;
   {
     Lock l(cfgMutex);
     ssid = cfg.wifiSsid;
@@ -183,6 +236,10 @@ void loop() {
   scanLoop();
   if (!haveSsid) return;
 
+  if (setupDoneNow) {
+    setupDoneNow = false;
+    updateOnboardName();
+  }
   if (staConnected()) {
     if (!connectedSince) {
       connectedSince = millis();
@@ -192,8 +249,12 @@ void loop() {
                     WiFi.RSSI());
       if (!mdnsOn && MDNS.begin(host.c_str())) {
         MDNS.addService("http", "tcp", 80);
+        MDNS.addService("barobuddy", "tcp", 80);  // lets other tools find Barometric Buddies
+        MDNS.addServiceTxt("barobuddy", "tcp", "id", deviceId.c_str());
+        MDNS.addServiceTxt("barobuddy", "tcp", "fw", FW_VERSION);
         mdnsOn = true;
       }
+      updateOnboardName();  // (re)points barobuddy.local at the current IP
     }
     // Drop the setup AP after 2 min of stable connection, if nobody is on it
     if (apOn && millis() - connectedSince > 120000 && WiFi.softAPgetStationNum() == 0) stopAP();

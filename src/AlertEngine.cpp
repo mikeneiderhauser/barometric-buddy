@@ -15,6 +15,7 @@ struct RuleState {
   bool notified = false;    // was this episode notified (gates the "cleared" message)
   bool valid = false;       // last value available
   float value = NAN;        // last rate or level
+  uint32_t pendingSince = 0;  // hold time: when the condition first held (0 = not pending)
 };
 
 std::vector<RuleState> states;
@@ -46,6 +47,7 @@ void fire(AlertKind kind, const AlertRule& r, float value, float pressure, uint3
   AlertEvent ev{};
   ev.kind = kind;
   ev.isLevel = r.isLevel;
+  ev.metric = r.metric;
   ev.dir = dir;
   ev.priority = r.priority;
   ev.dests = r.dests;
@@ -55,6 +57,8 @@ void fire(AlertKind kind, const AlertRule& r, float value, float pressure, uint3
   ev.threshold = r.threshold;
   ev.pressure = pressure;
   ev.t = now;
+  ev.tempC = live.tempC;
+  ev.humidity = live.humidity;
   strlcpy(ev.rule, r.name.c_str(), sizeof(ev.rule));
   Notify::dispatch(ev);
 }
@@ -81,7 +85,7 @@ namespace AlertEngine {
 
 void begin() { mtx = xSemaphoreCreateMutex(); }
 
-void evaluate(uint32_t now, float pressure, float seaLevel) {
+void evaluate(uint32_t now, float pressure, float seaLevel, float tempC, float humidity) {
   std::vector<AlertRule> rules;
   uint8_t nearPct;
   {
@@ -104,8 +108,12 @@ void evaluate(uint32_t now, float pressure, float seaLevel) {
   for (const AlertRule& r : rules) {
     RuleState& s = stateFor(r.id);
     float v = NAN;
-    s.valid = r.isLevel ? !isnan(seaLevel) : History::computeRate(now, r.windowMin, v);
-    if (r.isLevel) v = seaLevel;
+    if (r.isLevel) {
+      v = r.metric == 1 ? tempC : (r.metric == 2 ? humidity : seaLevel);
+      s.valid = !isnan(v);
+    } else {
+      s.valid = History::computeRate(now, r.windowMin, v);
+    }
     s.value = s.valid ? v : NAN;
 
     if (!r.enabled) {
@@ -117,6 +125,14 @@ void evaluate(uint32_t now, float pressure, float seaLevel) {
 
     int8_t prev = s.st;
     int8_t next = nextState(r, prev, v);
+    // Hold time: a new alert only fires once the condition has lasted holdMin minutes
+    if (prev == 0 && next != 0 && r.holdMin) {
+      if (!s.pendingSince) s.pendingSince = now;
+      if (now - s.pendingSince < (uint32_t)r.holdMin * 60) next = 0;  // still waiting
+      else s.pendingSince = 0;                                         // held long enough: fire
+    } else {
+      s.pendingSince = 0;
+    }
 
     if (next != prev) {
       if (prev != 0 && s.notified && r.notifyClear) fire(AlertKind::Cleared, r, v, pressure, now, prev);
@@ -127,7 +143,13 @@ void evaluate(uint32_t now, float pressure, float seaLevel) {
         s.lastNotify = now;
         s.notified = true;
       }
-    } else if (s.st != 0 && r.repeatMin > 0 && now - s.lastNotify >= (uint32_t)r.repeatMin * 60) {
+    } else if (s.st != 0 && !s.notified &&
+               (s.lastNotify == 0 || now - s.lastNotify >= (uint32_t)r.cooldownMin * 60)) {
+      // became active during the cooldown and is still active: send it now
+      fire(AlertKind::Alert, r, v, pressure, now, s.st);
+      s.lastNotify = now;
+      s.notified = true;
+    } else if (s.st != 0 && s.notified && r.repeatMin > 0 && now - s.lastNotify >= (uint32_t)r.repeatMin * 60) {
       fire(AlertKind::Reminder, r, v, pressure, now, s.st);
       s.lastNotify = now;
       s.notified = true;
@@ -193,16 +215,18 @@ void rulesJson(JsonArray out) {
     o["id"] = r.id;
     o["name"] = r.name;
     o["en"] = r.enabled;
-    o["type"] = r.isLevel ? "level" : "rate";
+    o["type"] = ConfigStore::typeName(r);
     o["dir"] = ConfigStore::dirName(r);
     o["thr"] = r.threshold;
     o["win"] = r.windowMin;
+    o["hold"] = r.holdMin;
     o["active"] = false;
     o["value"] = nullptr;
     for (const RuleState& s : states)
       if (s.id == r.id) {
         o["active"] = s.st != 0;
         if (s.valid) o["value"] = serialized(String(s.value, r.isLevel ? 1 : 2));
+        o["pending"] = s.pendingSince != 0;  // condition met, waiting out the hold time
       }
   }
 }

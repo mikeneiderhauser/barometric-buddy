@@ -72,8 +72,15 @@ T clampv(T v, T lo, T hi) {
 void sanitize() {
   cfg.windowMin = clampv<uint16_t>(cfg.windowMin, 10, 360);
   cfg.retentionDays = clampv<uint16_t>(cfg.retentionDays, 1, 365);
+  cfg.flushMin = clampv<uint8_t>(cfg.flushMin, 1, 60);
+  cfg.summaryHour = clampv<uint8_t>(cfg.summaryHour, 0, 23);
   for (AlertRule& r : cfg.rules) {
-    r.threshold = clampv(fabsf(r.threshold), r.isLevel ? 800.0f : 0.05f, r.isLevel ? 1100.0f : 50.0f);
+    if (!r.isLevel) r.threshold = clampv(fabsf(r.threshold), 0.05f, 50.0f);
+    else if (r.metric == 1) r.threshold = clampv(r.threshold, -40.0f, 85.0f);   // °C
+    else if (r.metric == 2) r.threshold = clampv(r.threshold, 0.0f, 100.0f);    // %
+    else r.threshold = clampv(r.threshold, 800.0f, 1100.0f);                   // mbar
+    if (!r.isLevel) r.metric = 0;
+    r.holdMin = clampv<uint16_t>(r.holdMin, 0, 720);
     r.windowMin = clampv<uint16_t>(r.windowMin, 10, 360);
     r.cooldownMin = clampv<uint16_t>(r.cooldownMin, 0, 1440);
     r.repeatMin = clampv<uint16_t>(r.repeatMin, 0, 1440);
@@ -97,7 +104,10 @@ void sanitize() {
   if (cfg.ntfyServer.isEmpty()) cfg.ntfyServer = "https://ntfy.sh";
   while (cfg.ntfyServer.endsWith("/")) cfg.ntfyServer.remove(cfg.ntfyServer.length() - 1);
   while (cfg.mqttBase.endsWith("/")) cfg.mqttBase.remove(cfg.mqttBase.length() - 1);
-  if (cfg.deviceName.isEmpty()) cfg.deviceName = "Pressure Monitor";
+  // empty, or the default from before the rename: use the new product name
+  if (cfg.deviceName.isEmpty() || cfg.deviceName == "Pressure Monitor") cfg.deviceName = PRODUCT_NAME;
+  if (cfg.mqttBase == String(OLD_MQTT_PREFIX "/") + deviceId) cfg.mqttBase = "";  // old default: use the new one
+  if (cfg.apPass.length() < 8 || cfg.apPass.length() > 63) cfg.apPass = DEFAULT_AP_PASS;  // WPA2 limits
   if (cfg.tz.isEmpty()) cfg.tz = "EST5EDT,M3.2.0,M11.1.0";
   if (cfg.ntpServer.isEmpty()) cfg.ntpServer = "pool.ntp.org";
   if (cfg.sensorType != "bme280" && cfg.sensorType != "aht20_bmp280" && cfg.sensorType != "bmp280")
@@ -118,8 +128,10 @@ AlertRule ruleFromJson(JsonObjectConst o) {
   r.name = (const char*)(o["name"] | "");
   r.name.trim();
   if (r.name.length() > 31) r.name = r.name.substring(0, 31);
-  String type = o["type"] | "rate";
-  r.isLevel = type == "level";
+  String type = o["type"] | "rate";  // rate | level (pressure) | temp | hum
+  r.isLevel = type == "level" || type == "temp" || type == "hum";
+  r.metric = type == "temp" ? 1 : (type == "hum" ? 2 : 0);
+  r.holdMin = o["hold"] | 0;
   String dir = o["dir"] | (r.isLevel ? "below" : "fall");
   if (r.isLevel) r.dir = dir == "above" ? 1 : -1;
   else r.dir = dir == "rise" ? 1 : (dir == "either" ? 0 : -1);
@@ -172,12 +184,19 @@ std::vector<AlertRule> defaultRules() {
   rise.name = "Rising fast";
   rise.dir = 1;
   rise.threshold = 1.5f;
+  rise.priority = 5;  // the default rules are the "wake me up" ones: max / urgent
   AlertRule fall;
   fall.id = 2;
   fall.name = "Falling fast";
   fall.dir = -1;
   fall.threshold = 1.5f;
+  fall.priority = 5;
   return {rise, fall};
+}
+
+const char* typeName(const AlertRule& r) {
+  if (!r.isLevel) return "rate";
+  return r.metric == 1 ? "temp" : (r.metric == 2 ? "hum" : "level");
 }
 
 const char* dirName(const AlertRule& r) {
@@ -189,10 +208,11 @@ void ruleToJson(const AlertRule& r, JsonObject o) {
   o["id"] = r.id;
   o["en"] = r.enabled;
   o["name"] = r.name;
-  o["type"] = r.isLevel ? "level" : "rate";
+  o["type"] = typeName(r);
   o["dir"] = dirName(r);
   o["thr"] = r.threshold;
   o["win"] = r.windowMin;
+  o["hold"] = r.holdMin;
   o["cool"] = r.cooldownMin;
   o["rep"] = r.repeatMin;
   o["clr"] = r.clearPct;
@@ -225,7 +245,12 @@ bool load() {
   {
     Lock l(fsMutex);
     File f = LittleFS.open(CFG_PATH, "r");
-    if (!f) return false;
+    if (!f) {
+      // power lost between removing config.json and renaming config.tmp in save()
+      f = LittleFS.open(CFG_TMP, "r");
+      if (!f) return false;
+      Serial.println("[cfg] config.json missing, using config.tmp");
+    }
     DeserializationError err = deserializeJson(doc, f);
     f.close();
     if (err) {
@@ -258,6 +283,7 @@ void factoryReset() {
   {
     Lock l(fsMutex);
     LittleFS.remove(CFG_PATH);
+    LittleFS.remove(CFG_TMP);  // else load() would fall back to it
   }
   Lock l(cfgMutex);
   cfg = AppConfig();
@@ -270,14 +296,21 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   doc["tz"] = cfg.tz;
   doc["ntp"] = cfg.ntpServer;
   doc["alt"] = cfg.altitudeM;
+  doc["altAuto"] = cfg.altAuto;
+  doc["geo"] = cfg.geo;
   doc["tOff"] = cfg.tempOffset;
   doc["hOff"] = cfg.humOffset;
   doc["sensor"] = cfg.sensorType;
   doc["ssid"] = cfg.wifiSsid;
+  doc["setupDone"] = cfg.setupDone;
   doc["window"] = cfg.windowMin;
   JsonArray rules = doc["rules"].to<JsonArray>();
   for (const AlertRule& r : cfg.rules) ruleToJson(r, rules.add<JsonObject>());
   doc["retention"] = cfg.retentionDays;
+  doc["flushMin"] = cfg.flushMin;
+  doc["tempF"] = cfg.tempF;
+  doc["sumOn"] = cfg.summaryOn;
+  doc["sumHour"] = cfg.summaryHour;
   doc["ledMode"] = cfg.ledMode;
   doc["ledBri"] = cfg.ledBright;
   doc["ledBeat"] = cfg.ledBeat;
@@ -292,6 +325,7 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   doc["ntfyTopic"] = cfg.ntfyTopic;
   doc["ntfySys"] = cfg.ntfySystem;
   doc["ntfySysTopic"] = cfg.ntfySysTopic;
+  doc["hideNet"] = cfg.hideNet;
   doc["mqttEn"] = cfg.mqttEnabled;
   doc["mqttHost"] = cfg.mqttHost;
   doc["mqttPort"] = cfg.mqttPort;
@@ -305,23 +339,26 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   if (includeSecrets) {
     doc["adminPass"] = cfg.adminPass;
     doc["wpass"] = cfg.wifiPass;
+    doc["apPass"] = cfg.apPass;
     doc["ntfyToken"] = cfg.ntfyToken;
     doc["mqttPass"] = cfg.mqttPass;
     doc["discUrl"] = cfg.discordUrl;
   } else {
     doc["adminPass"] = "";
     doc["wpass"] = "";
+    doc["apPass"] = "";
     doc["ntfyToken"] = "";
     doc["mqttPass"] = "";
     doc["discUrl"] = "";
     JsonObject has = doc["_has"].to<JsonObject>();
     has["adminPass"] = !cfg.adminPass.isEmpty();
     has["wpass"] = !cfg.wifiPass.isEmpty();
+    has["apPass"] = true;
     has["ntfyToken"] = !cfg.ntfyToken.isEmpty();
     has["mqttPass"] = !cfg.mqttPass.isEmpty();
     has["discUrl"] = !cfg.discordUrl.isEmpty();
     doc["_id"] = deviceId;
-    doc["_defaultBase"] = String("pressuremon/") + deviceId;
+    doc["_defaultBase"] = String(MQTT_PREFIX "/") + deviceId;
   }
 }
 
@@ -334,13 +371,29 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
   netChanged |= getStr(o, "tz", cfg.tz);
   netChanged |= getStr(o, "ntp", cfg.ntpServer);
   getNum(o, "alt", cfg.altitudeM);
+  if (!getBool(o, "altAuto", cfg.altAuto) && loading && cfg.altitudeM != 0)
+    cfg.altAuto = false;  // config from before this setting: keep an altitude that was typed in
+  getBool(o, "geo", cfg.geo);
   getNum(o, "tOff", cfg.tempOffset);
   getNum(o, "hOff", cfg.humOffset);
   // sensor type is applied at boot, so a change reboots (reported via wifiChanged)
   wifiChanged |= getStr(o, "sensor", cfg.sensorType);
 
   wifiChanged |= getStr(o, "ssid", cfg.wifiSsid);
+  if (loading && !getBool(o, "setupDone", cfg.setupDone))
+    cfg.setupDone = cfg.wifiSsid.length() > 0;  // config from before this flag: an existing unit is set up
   wifiChanged |= getSecret(o, "wpass", cfg.wifiPass, loading);
+  {
+    // setup network password: "-" resets to the default; too short / long is ignored (WPA2: 8-63)
+    String ap = cfg.apPass;
+    if (getSecret(o, "apPass", ap, loading) || loading) {
+      if (ap.isEmpty()) ap = DEFAULT_AP_PASS;
+      if (ap.length() >= 8 && ap.length() <= 63 && ap != cfg.apPass) {
+        cfg.apPass = ap;
+        if (!loading) wifiChanged = true;  // applies when the AP restarts
+      }
+    }
+  }
 
   getNum(o, "window", cfg.windowMin);
   if (o["rules"].is<JsonArrayConst>()) {
@@ -349,6 +402,10 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
     setRules(rules);
   }
   getNum(o, "retention", cfg.retentionDays);
+  getNum(o, "flushMin", cfg.flushMin);
+  getBool(o, "tempF", cfg.tempF);
+  getBool(o, "sumOn", cfg.summaryOn);
+  getNum(o, "sumHour", cfg.summaryHour);
 
   getNum(o, "ledMode", cfg.ledMode);
   getNum(o, "ledBri", cfg.ledBright);
@@ -373,6 +430,7 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
   getStr(o, "ntfyTopic", cfg.ntfyTopic);
   getBool(o, "ntfySys", cfg.ntfySystem);
   getStr(o, "ntfySysTopic", cfg.ntfySysTopic);
+  getBool(o, "hideNet", cfg.hideNet);
   getSecret(o, "ntfyToken", cfg.ntfyToken, loading);
 
   netChanged |= getBool(o, "mqttEn", cfg.mqttEnabled);

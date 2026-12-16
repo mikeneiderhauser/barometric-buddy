@@ -1,13 +1,16 @@
 <!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pressure Monitor</title>
+<title>Barometric Buddy</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%232563eb'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23fff' stroke-width='2' stroke-dasharray='2 3.2'/%3E%3Cpath d='M16 16 L23 9' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--fg:#1d2330;--mut:#6b7385;--line:#e3e6ec;--acc:#2f6fde;--up:#d9480f;--down:#1971c2;--ok:#2b8a3e;--warn:#e8590c;--t:#c2255c;--h:#0c8599}
 @media(prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e6e9ef;--mut:#8b93a5;--line:#2a313d;--acc:#5b8def;--up:#ff8a4c;--down:#4dabf7;--ok:#51cf66;--warn:#ffa94d;--t:#f06595;--h:#3bc9db}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg)}
 header{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
-header h1{font-size:18px;margin:0;flex:1}
+header h1{font-size:18px;margin:0;flex:1;display:flex;align-items:center;gap:8px}
+header h1 img{width:24px;height:24px}
+.brand{font-size:12px;font-weight:400;color:var(--mut,#888)}
 nav button{background:none;border:0;color:var(--mut);font:inherit;padding:6px 10px;border-radius:6px;cursor:pointer}
 nav button.on{background:var(--bg);color:var(--fg);font-weight:600}
 main{max-width:980px;margin:0 auto;padding:16px}
@@ -17,7 +20,7 @@ main{max-width:980px;margin:0 auto;padding:16px}
 .lbl{color:var(--mut);font-size:13px}.big{font-size:30px;font-weight:650;margin:2px 0}.sub{color:var(--mut);font-size:13px}
 .pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--line)}
 .pill.rising{background:var(--up);color:#fff}.pill.falling{background:var(--down);color:#fff}.pill.none{background:var(--ok);color:#fff}
-.chartcard{margin-top:12px}.chartcard canvas{width:100%;height:240px;display:block}
+.chartcard{margin-top:12px}.chartcard canvas{width:100%;height:240px;display:block;touch-action:pan-y;cursor:crosshair}
 .ranges button{background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:4px 10px;margin-right:4px;cursor:pointer;font:inherit;font-size:13px}
 .ranges button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
 fieldset{border:1px solid var(--line);border-radius:10px;background:var(--card);margin:0 0 12px;padding:12px 14px}
@@ -35,6 +38,7 @@ a.btn{text-decoration:none;display:inline-block}
 table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{color:var(--mut);width:40%}
 .msg{margin-left:8px;color:var(--mut)}
 .hidden{display:none}
+.cur{font-weight:400;color:var(--mut);font-size:13px}
 .rule{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0;background:var(--bg)}
 .rule .rhead{display:flex;gap:8px;align-items:center}.rule .rhead input[type=text]{flex:1;font-weight:600}
 .rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 12px;margin-top:8px}
@@ -44,23 +48,28 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 .rulelist li.on{color:var(--fg);font-weight:600}
 .net{display:inline-block;margin:4px 6px 0 0;padding:4px 10px;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--fg);font:inherit;font-size:13px;cursor:pointer}
 </style></head><body>
-<header><h1 id="devname">Pressure Monitor</h1>
+<header><h1><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%232563eb'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23fff' stroke-width='2' stroke-dasharray='2 3.2'/%3E%3Cpath d='M16 16 L23 9' stroke='%23fff' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23fff'/%3E%3C/svg%3E" alt=""><span id="devname">Barometric Buddy</span><span class="brand" id="brand"></span></h1>
 <nav><button data-tab="dash" class="on">Dashboard</button><button data-tab="rules">Rules</button><button data-tab="conn">Connections</button><button data-tab="system">System</button></nav></header>
 <main>
 <div id="apbanner" class="banner hidden">Setup mode: enter your Wi-Fi under System → Wi-Fi and save. The device will reboot and join your network.</div>
 
 <section id="tab-dash">
 <div class="grid">
- <div class="card"><div class="lbl">Pressure</div><div class="big" id="pressure">--</div><div class="sub" id="sealevel"></div></div>
+ <div class="card"><div class="lbl">Pressure</div><div class="big" id="pressure">--</div><div class="sub" id="sealevel"></div><div class="sub" id="wxcmp" title="Open-Meteo's current model value at this location. A steady difference usually means the altitude setting is off; a growing one, a drifting sensor."></div></div>
  <div class="card"><div class="lbl">Rate of change</div><div class="big" id="rate">--</div><div class="sub" id="ratesub"></div></div>
  <div class="card"><div class="lbl">Temperature / Humidity</div><div class="big" id="temp">--</div><div class="sub" id="hum"></div></div>
  <div class="card"><div class="lbl">Alerts</div><div style="margin:8px 0"><span class="pill" id="alert">--</span></div><ul class="rulelist" id="rulelist"></ul></div>
 </div>
-<div class="card chartcard"><div class="actions" style="justify-content:space-between"><b>Pressure (mbar)</b>
+<div class="card chartcard"><div class="actions" style="justify-content:space-between"><b>Pressure (mbar) <span class="cur" id="curp"></span></b>
  <div class="ranges" id="ranges"><button data-h="6">6h</button><button data-h="24" class="on">24h</button><button data-h="48">48h</button><button data-h="168">7d</button><button data-h="720">30d</button></div></div>
  <canvas id="cp"></canvas></div>
-<div class="card chartcard"><b>Temperature (&deg;C) <span style="color:var(--h)">/ Humidity (%)</span></b><canvas id="cth"></canvas></div>
-<p class="sub" id="updated"></p>
+<div class="card chartcard"><div class="actions" style="justify-content:space-between"><b>Temperature (<span id="tunit">&deg;C</span>) <span class="cur" id="curt"></span></b>
+ <div class="ranges" id="tunits"><button data-u="c">&deg;C</button><button data-u="f">&deg;F</button></div></div><canvas id="ct"></canvas></div>
+<div class="card chartcard" id="humcard"><b>Humidity (%) <span class="cur" id="curh"></span></b><canvas id="ch"></canvas></div>
+<div class="card chartcard hidden" id="peercard"><b>Other Barometric Buddies on this network</b>
+ <table id="peertable" style="margin-top:6px"></table></div>
+<p class="sub"><span id="updated"></span> &middot; <a href="/api/docs" target="_blank">API docs</a></p>
+<p class="sub" id="dashfoot" style="text-align:center;margin-top:10px"></p>
 </section>
 
 <section id="tab-rules" class="hidden">
@@ -68,7 +77,12 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <fieldset><legend>Alert rules</legend>
  <p class="sub" style="margin-top:0">Each rule alerts on its own. Add as many as you need (up to 12), for example a 1 mbar/hr heads-up and a 2 mbar/hr urgent alert.</p>
  <div id="rules"></div>
- <div class="actions" style="margin-top:8px"><button type="button" class="btn sec" id="addrate">+ Rate rule</button><button type="button" class="btn sec" id="addlevel">+ Level rule</button></div>
+ <div class="actions" style="margin-top:8px"><button type="button" class="btn sec" id="addrate">+ Rate rule</button><button type="button" class="btn sec" id="addlevel">+ Pressure level rule</button><button type="button" class="btn sec" id="addtemp">+ Temperature rule</button><button type="button" class="btn sec" id="addhum">+ Humidity rule</button></div>
+ <fieldset style="margin-top:14px"><legend>Daily summary</legend>
+ <div class="row"><label>Send a daily summary</label><input type="checkbox" name="sumOn"></div>
+ <div class="row"><label>At (hour, local time)</label><input type="number" min="0" max="23" name="sumHour"></div>
+ <div class="hint">Pressure low and high with times, 3-hour trend, temperature and humidity range over the last 24 hours. Goes to the ntfy alert topic (priority 2, quiet), Discord and the webhook when they're set up.</div>
+ </fieldset>
  <div class="row" style="margin-top:14px"><label>Dashboard / HA rate window (min)</label><input type="number" min="10" max="360" name="window"></div>
  <div class="hint">Window for the rate shown on the dashboard and sent to Home Assistant. Each rule has its own window.</div>
 </fieldset>
@@ -87,6 +101,8 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="hint">On the public server anyone who knows the topic can read it, so make it long and random. Subscribe to it in the ntfy app.</div>
  <div class="row"><label>Access token (optional)</label><input type="password" name="ntfyToken"></div>
  <div class="row"><label>System messages</label><input type="checkbox" name="ntfySys"></div>
+ <div class="row"><label>Hide network details</label><input type="checkbox" name="hideNet"></div>
+ <div class="hint">Keeps the device's IP address and Wi-Fi signal out of notifications; tapping a notification opens http://barobuddy-xxxxxx.local/ instead of the IP. Recommended on the public ntfy server.</div>
  <div class="hint">Startup (with restart reason) and firmware updates, "monitoring active" once the rate is available, and sensor lost / back.</div>
  <div class="row"><label>System topic (optional)</label><input type="text" name="ntfySysTopic" placeholder="same as alerts"></div>
  <div class="hint">Use a separate topic to keep device messages apart from pressure alerts, for example muted in the ntfy app.</div>
@@ -118,7 +134,8 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 </section>
 
 <section id="tab-system" class="hidden">
-<div class="card"><table id="systable"></table></div>
+<div class="card"><table id="systable"></table>
+ <div class="actions"><button class="btn sec" id="geobtn">Look up location now</button><a class="btn sec" id="maplink" target="_blank" rel="noopener" style="display:none">Show on map</a><span class="msg" id="geomsg"></span></div></div>
 <form class="cfg" id="syscfg" autocomplete="off" style="margin-top:12px">
 <fieldset><legend>Wi-Fi</legend>
  <div class="row"><label>Network (SSID)</label><div class="actions" style="flex-wrap:nowrap"><input type="text" name="ssid" list="ssids"><button type="button" class="btn sec" id="scanbtn">Scan</button></div></div>
@@ -126,6 +143,9 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="hint" id="netlist"></div>
  <div class="row"><label>Password</label><input type="password" name="wpass"></div>
  <div class="hint">Changing Wi-Fi reboots the device.</div>
+ <div class="row"><label>Setup network password</label><input type="password" name="apPass" minlength="8" maxlength="63"></div>
+ <div class="hint">Password for the BarometricBuddy-xxxxxx network the device opens when it can't reach Wi-Fi (8-63 characters; "-" restores the default). Changing it reboots the device.</div>
+ <div class="actions"><button type="button" class="btn" id="wifisave">Save and connect</button><span class="msg" id="wifimsg"></span></div>
 </fieldset>
 
 <fieldset><legend>Device</legend>
@@ -137,12 +157,19 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="hint">Where the clock is set from. Use your router's address if the network blocks internet time servers. time.google.com and time.nist.gov are always tried as fallbacks.</div>
  <datalist id="tzs"><option value="EST5EDT,M3.2.0,M11.1.0">US Eastern</option><option value="CST6CDT,M3.2.0,M11.1.0">US Central</option><option value="MST7MDT,M3.2.0,M11.1.0">US Mountain</option><option value="MST7">Arizona</option><option value="PST8PDT,M3.2.0,M11.1.0">US Pacific</option><option value="UTC0">UTC</option></datalist>
  <div class="row"><label>Altitude (m)</label><input type="number" step="1" name="alt"></div>
+ <div class="row"><label>Set altitude from location</label><input type="checkbox" name="altAuto"></div>
+ <div class="row"><label>Look up location from Wi-Fi</label><input type="checkbox" name="geo"></div>
+ <div class="hint">The device sends the nearby Wi-Fi access points' hardware addresses (not names) to <a href="https://beacondb.net" target="_blank" rel="noopener">BeaconDB</a>, a free open location service, after it connects and then weekly. The location's ground elevation comes from Open-Meteo and fills in the altitude while "Set altitude from location" is on (turn it off to type your own). The location is shown under System only; it isn't sent in notifications.</div>
  <div class="hint">Only used for the sea-level pressure display. Alerts use the measured rate, which altitude doesn't affect.</div>
  <div class="row"><label>Sensor type</label><select name="sensor"><option value="auto">Auto-detect</option><option value="bme280">BME280</option><option value="aht20_bmp280">AHT20 + BMP280 combo board</option><option value="bmp280">BMP280 only (no humidity)</option></select></div>
  <div class="hint">Auto-detect works for all of these. Pick one to get a warning if the wrong chip is fitted, such as a BMP280 sold as a BME280. Changing it reboots the device.</div>
  <div class="row"><label>Temperature offset (&deg;C)</label><input type="number" step="0.1" name="tOff"></div>
  <div class="row"><label>Humidity offset (%)</label><input type="number" step="0.5" name="hOff"></div>
  <div class="row"><label>Keep history (days)</label><input type="number" min="1" max="365" name="retention"></div>
+ <div class="row"><label>Save history every (min)</label><input type="number" min="1" max="60" name="flushMin"></div>
+ <div class="hint">Readings are kept in RAM and written to flash this often. A power cut or USB flash loses up to this many minutes; reboots and updates from this page save first. 5 min is about 300 small writes a day, far below what the flash wears out at.</div>
+ <div class="row"><label>Show Fahrenheit first</label><input type="checkbox" name="tempF"></div>
+ <div class="hint">Temperature is always shown in both &deg;C and &deg;F; this picks which comes first and the chart's unit.</div>
 </fieldset>
 
 <fieldset><legend>Status LED</legend>
@@ -166,6 +193,10 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 </form>
 <div class="card" style="margin-top:12px"><b>Export history (CSV)</b><p class="sub">1-minute readings: time (UTC and local), pressure, sea-level pressure, temperature, humidity.</p>
  <div class="actions"><select id="expdays" style="width:auto"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Everything stored</option></select><a class="btn" id="expbtn" href="/api/export.csv?days=30">Download</a></div></div>
+<div class="card" style="margin-top:12px"><b>Settings backup</b><p class="sub" id="bkhint">Download all settings and rules as a JSON file, or restore one (also copies settings to another unit).</p>
+ <div class="actions"><a class="btn" href="/api/file?path=/config.json">Download settings</a><input type="file" id="bkfile" accept=".json,application/json"><button class="btn sec" id="bkbtn">Restore</button><span class="msg" id="bkmsg"></span></div></div>
+<div class="card" style="margin-top:12px"><b>Files</b> <button class="btn sec" id="filesbtn" style="float:right">Refresh</button><p class="sub" id="fsinfo">Files on the device's flash. <code>/h/&lt;day&gt;.bin</code> files are history (one per UTC day, 16 bytes per minute).</p>
+ <table id="filetable"></table><span class="msg" id="filemsg"></span></div>
 <div class="card" style="margin-top:12px"><b>Firmware update</b><p class="sub">Upload <code>.pio/build/<span id="fwenv">esp32s3-n16r8</span>/firmware.bin</code> (the build for this board)</p>
  <div class="actions"><input type="file" id="fw" accept=".bin"><button class="btn" id="fwbtn">Upload</button><span class="msg" id="fwmsg"></span></div></div>
 <div class="card" style="margin-top:12px"><b>Maintenance</b><p></p>
@@ -175,36 +206,42 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 </main>
 <script>
 const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
-let hours=24,status=null,hist=null,cfgLoaded=false;
+let hours=24,tempF=false,status=null,hist=null,cfgLoaded=false;
 function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+// 3-hour pressure tendency in words (WMO-style bands on the 3 h change in mbar)
+function tendency(d){const a=Math.abs(d),dir=d>0?'rising':'falling';
+ const w=a<0.1?'steady':a<1.6?dir+' slowly':a<3.6?dir:a<6?dir+' quickly':dir+' very rapidly';
+ return w+(a<0.1?'':' ('+(d>0?'+':'\u2212')+a.toFixed(1)+' mbar)');}
 function fmt(v,d){return v==null||isNaN(v)?'--':Number(v).toFixed(d)}
 function signed(v,d){return v==null?'--':(v>=0?'+':'')+Number(v).toFixed(d)}
 
 function showTab(t){$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab==t));
  ['dash','rules','conn','system'].forEach(x=>$('#tab-'+x).classList.toggle('hidden',x!=t));
- if(t!='dash'&&!cfgLoaded)loadConfig(); if(t=='dash')drawAll(); if(t=='system')renderSystem();}
+ if(t!='dash'&&!cfgLoaded)loadConfig(); if(t=='dash')drawAll(); if(t=='system'){renderSystem();loadFiles();}}
 $$('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 
-async function api(path,opts){const r=await fetch(path,opts);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+async function api(path,opts){opts=opts||{};if(opts.method&&opts.method!='GET')opts.headers=Object.assign({'X-PM':'1'},opts.headers||{});const r=await fetch(path,opts);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
 
 async function loadStatus(){try{status=await api('/api/status');}catch(e){$('#updated').textContent='Offline: '+e.message;return}
- const s=status;document.title=s.name;$('#devname').textContent=s.name;
+ const s=status;const pn='Barometric Buddy';document.title=s.name==pn?pn:s.name+' · '+pn;$('#devname').textContent=s.name;$('#brand').textContent=s.name==pn?'':pn;
  $('#apbanner').classList.toggle('hidden',!s.ap);
- $('#pressure').textContent=fmt(s.pressure,1)+' mbar';
+ $('#pressure').textContent=fmt(s.pressure,1)+' mbar';{const up=s.uptime||0,ut=(up>=86400?Math.floor(up/86400)+'d ':'')+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
+ $('#dashfoot').textContent=(s.name||'Barometric Buddy')+' · firmware '+s.fw+' · up '+ut+' · '+s.time;}
  $('#sealevel').textContent=s.seaLevel!=null&&s.seaLevel!=s.pressure?'Sea level '+fmt(s.seaLevel,1)+' mbar':(s.sensorOk?'':(s.sensorWarn||'Sensor not responding'));
  const r=$('#rate');
  if(s.rateValid){r.textContent=signed(s.rate,2)+' mbar/hr';r.style.color=s.rate>0.05?css('--up'):s.rate<-0.05?css('--down'):'';}
  else{r.textContent='--';r.style.color='';}
- $('#ratesub').textContent=s.rateValid?('over last '+s.window+' min'):('collecting data ('+s.window+' min needed)');
- $('#temp').textContent=fmt(s.temp,1)+' °C';$('#hum').textContent=s.hum!=null?fmt(s.hum,0)+' % RH':'';
+ $('#ratesub').textContent=(s.rateValid?('over last '+s.window+' min'):('collecting data ('+s.window+' min needed)'))+(s.tend3h!=null?' \u00b7 3 h: '+tendency(s.tend3h):'');
+ const tf=s.temp!=null?s.temp*9/5+32:null;tempF=!!s.tempF;showTUnit();$('#temp').textContent=tempF?fmt(tf,1)+' °F':fmt(s.temp,1)+' °C';$('#hum').textContent=(s.temp!=null?(tempF?fmt(s.temp,1)+' °C':fmt(tf,1)+' °F'):'')+(s.hum!=null?' · '+fmt(s.hum,0)+' % RH':'');
  const a=$('#alert'),act=(s.rules||[]).filter(r=>r.active);
  a.textContent=act.length?act.length+' active':'Normal';
  a.className='pill '+(act.length?(act.some(r=>r.dir=='rise'||r.dir=='above')&&!act.some(r=>r.dir=='fall'||r.dir=='below')?'rising':'falling'):'none');
- $('#rulelist').innerHTML=(s.rules||[]).map(r=>{const unit=r.type=='level'?' mbar':'';
-  const want=r.type=='level'?(r.dir=='above'?'\u2265 ':'\u2264 ')+r.thr+' mbar':(r.dir=='rise'?'\u2265 +':r.dir=='fall'?'\u2264 -':'\u00b1 ')+r.thr+'/hr ('+r.win+'m)';
-  const now=r.value==null?'--':(r.type=='level'?r.value:signed(r.value,2));
-  return '<li class="'+(r.active?'on':'')+'" title="'+esc(want)+'"><span>'+(r.active?'\u25cf ':'')+esc(r.name)+(r.en?'':' (off)')+'</span><span>'+now+unit+'</span></li>'}).join('');
+ $('#rulelist').innerHTML=(s.rules||[]).map(r=>{const unit=RT[r.type].unit;
+  const want=r.type!='rate'?(r.dir=='above'?'\u2265 ':'\u2264 ')+r.thr+unit:(r.dir=='rise'?'\u2265 +':r.dir=='fall'?'\u2264 -':'\u00b1 ')+r.thr+'/hr ('+r.win+'m)';
+  const now=r.value==null?'--':(r.type!='rate'?r.value:signed(r.value,2));
+  const hold=r.hold?' after '+r.hold+' min':'',st=r.pending?' (holding)':'';
+  return '<li class="'+(r.active?'on':'')+'" title="'+esc(want+hold)+'"><span>'+(r.active?'\u25cf ':'')+esc(r.name)+(r.en?'':' (off)')+st+'</span><span>'+now+(r.type=='rate'?'':unit)+'</span></li>'}).join('');
  $('#updated').textContent='Updated '+s.time;
  if(!$('#tab-system').classList.contains('hidden'))renderSystem();
  if(s.ap&&!s.configured&&!window._sentToSetup){window._sentToSetup=true;showTab('system');}}
@@ -215,7 +252,12 @@ async function loadHistory(){clearTimeout(histTimer);try{hist=await api('/api/hi
  histTimer=setTimeout(loadHistory,hist&&hist.t&&hist.t.length>=10?120000:30000);}
 $$('#ranges button').forEach(b=>b.onclick=()=>{$$('#ranges button').forEach(x=>x.classList.remove('on'));b.classList.add('on');hours=+b.dataset.h;loadHistory();});
 
-function drawChart(cv,t,series){
+function drawChart(cv,t,series,hover){
+ cv._args=[t,series];
+ if(!cv._hov){cv._hov=1;  // hover / touch readout: nearest point's value and time
+  const mv=e=>{const r=cv.getBoundingClientRect();drawChart(cv,cv._args[0],cv._args[1],e.clientX-r.left)};
+  cv.addEventListener('pointermove',mv);cv.addEventListener('pointerdown',mv);
+  cv.addEventListener('pointerleave',()=>drawChart(cv,cv._args[0],cv._args[1]));}
  const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(!w)return;
  cv.width=w*dpr;cv.height=h*dpr;const c=cv.getContext('2d');c.scale(dpr,dpr);c.clearRect(0,0,w,h);
  const pad={l:52,r:series.some(s=>s.axis=='r')?44:12,t:10,b:26},pw=w-pad.l-pad.r,ph=h-pad.t-pad.b;
@@ -242,24 +284,43 @@ function drawChart(cv,t,series){
    const x=X(t[i]),y=a.Y(v);
    if(pen&&t[i]-t[i-1]>Math.max(span/60,900)){pen=false}
    pen?c.lineTo(x,y):c.moveTo(x,y);pen=true;}
-  c.stroke();}}
+  c.stroke();}
+ if(hover==null||hover<pad.l||hover>pad.l+pw)return;
+ // nearest sample to the pointer
+ let bi=0,bd=1e18;for(let i=0;i<t.length;i++){const d=Math.abs(X(t[i])-hover);if(d<bd){bd=d;bi=i}}
+ const x=X(t[bi]);c.strokeStyle=css('--mut');c.lineWidth=1;c.setLineDash([3,3]);c.beginPath();c.moveTo(x,pad.t);c.lineTo(x,pad.t+ph);c.stroke();c.setLineDash([]);
+ const d=new Date(t[bi]*1000),lines=[d.toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})];
+ for(const s of series){const a=axes[s.axis],v=s.data[bi];if(!a||v==null)continue;
+  c.fillStyle=s.color;c.beginPath();c.arc(x,a.Y(v),3.5,0,7);c.fill();lines.push(v.toFixed(s.dec)+(s.unit||''));}
+ c.font='12px system-ui,sans-serif';const bw=Math.max(...lines.map(l=>c.measureText(l).width))+14,bh=lines.length*16+8;
+ const bx=x+10+bw>pad.l+pw?x-10-bw:x+10,by=pad.t+4;
+ c.fillStyle=css('--card');c.strokeStyle=css('--line');c.fillRect(bx,by,bw,bh);c.strokeRect(bx,by,bw,bh);
+ c.textAlign='left';lines.forEach((l,i)=>{c.fillStyle=i?series[0].color:css('--fg');c.fillText(l,bx+7,by+16+i*16)});}
 function drawAll(){if(!hist)return;
- drawChart($('#cp'),hist.t,[{data:hist.p,color:css('--acc'),axis:'l',dec:1,minSpan:2}]);
- drawChart($('#cth'),hist.t,[{data:hist.tc,color:css('--t'),axis:'l',dec:1},{data:hist.rh,color:css('--h'),axis:'r',dec:0}]);}
+ drawChart($('#cp'),hist.t,[{data:hist.p,color:css('--acc'),axis:'l',dec:1,minSpan:2,unit:' mbar'}]);
+ drawChart($('#ct'),hist.t,[{data:chartF()?hist.tc.map(v=>v==null?null:v*9/5+32):hist.tc,color:css('--t'),axis:'l',dec:1,minSpan:2,unit:chartF()?' \u00b0F':' \u00b0C'}]);
+ const hasRh=hist.rh.some(v=>v!=null);$('#humcard').classList.toggle('hidden',!hasRh);  // BMP280-only: no humidity
+ if(hasRh)drawChart($('#ch'),hist.t,[{data:hist.rh,color:css('--h'),axis:'l',dec:0,minSpan:5,unit:' %'}]);}
 window.addEventListener('resize',drawAll);
 
 const DESTS=[['ntfy','ntfy'],['ha','Home Assistant'],['discord','Discord'],['webhook','Webhook']];
-function ruleHtml(r){const lvl=r.type=='level';
+// Rule types: rate (mbar/hr) and level rules on pressure, temperature or humidity
+const RT={rate:{pill:'rate',unit:' mbar/hr',thr:'Threshold (mbar/hr)',step:'0.05'},
+ level:{pill:'pressure level',unit:' mbar',thr:'Sea-level pressure (mbar)',hyst:'Clear after (mbar back)',step:'0.5'},
+ temp:{pill:'temperature',unit:' \u00b0C',thr:'Temperature (\u00b0C)',hyst:'Clear after (\u00b0C back)',step:'0.5'},
+ hum:{pill:'humidity',unit:' %',thr:'Humidity (%)',hyst:'Clear after (% back)',step:'1'}};
+function ruleHtml(r){const lvl=r.type!='rate',t=RT[r.type]||RT.rate;
  const dirs=lvl?[['below','Below'],['above','Above']]:[['fall','Falling'],['rise','Rising'],['either','Either way']];
  return '<div class="rule" data-id="'+(r.id||0)+'" data-type="'+r.type+'">'+
  '<div class="rhead"><input type="checkbox" class="r-en" title="Enabled"'+(r.en!==false?' checked':'')+'><input type="text" class="r-name" maxlength="31" value="'+esc(r.name||'')+'" placeholder="Rule name">'+
- '<span class="pill">'+(lvl?'level':'rate')+'</span><button type="button" class="btn sec r-del" title="Remove">\u2715</button></div>'+
+ '<span class="pill">'+t.pill+'</span><button type="button" class="btn sec r-del" title="Remove">\u2715</button></div>'+
  '<div class="rgrid">'+
  '<div><label>Direction</label><select class="r-dir">'+dirs.map(d=>'<option value="'+d[0]+'"'+(r.dir==d[0]?' selected':'')+'>'+d[1]+'</option>').join('')+'</select></div>'+
- '<div><label>'+(lvl?'Sea-level pressure (mbar)':'Threshold (mbar/hr)')+'</label><input type="number" class="r-thr" step="'+(lvl?'0.5':'0.05')+'" value="'+r.thr+'"></div>'+
- (lvl?'<div><label>Clear after (mbar back)</label><input type="number" class="r-hyst" step="0.1" min="0.1" value="'+(r.hyst??1)+'"></div>'
+ '<div><label>'+t.thr+(r.type=='temp'?' <span class="r-f"></span>':'')+'</label><input type="number" class="r-thr" step="'+t.step+'" value="'+r.thr+'"></div>'+
+ (lvl?'<div><label>'+t.hyst+'</label><input type="number" class="r-hyst" step="0.1" min="0.1" value="'+(r.hyst??1)+'"></div>'
      :'<div><label>Window (min)</label><input type="number" class="r-win" min="10" max="360" value="'+(r.win??60)+'"></div>'+
       '<div><label>Clear at (% of threshold)</label><input type="number" class="r-clr" min="10" max="100" value="'+(r.clr??75)+'"></div>')+
+ '<div><label title="The condition must last this long before the rule alerts">Hold (min, 0=off)</label><input type="number" class="r-hold" min="0" max="720" value="'+(r.hold??0)+'"></div>'+
  '<div><label>Cooldown (min)</label><input type="number" class="r-cool" min="0" max="1440" value="'+(r.cool??60)+'"></div>'+
  '<div><label>Remind every (min, 0=off)</label><input type="number" class="r-rep" min="0" max="1440" value="'+(r.rep??0)+'"></div>'+
  '<div><label>ntfy priority</label><select class="r-pri">'+[[1,'1 min'],[2,'2 low'],[3,'3 default'],[4,'4 high'],[5,'5 max / urgent']].map(p=>'<option value="'+p[0]+'"'+((r.pri??4)==p[0]?' selected':'')+'>'+p[1]+'</option>').join('')+'</select></div>'+
@@ -271,12 +332,18 @@ function renderRules(rules){$('#rules').innerHTML=rules.map(ruleHtml).join('');
  $$('#rules .r-del').forEach(b=>b.onclick=()=>b.closest('.rule').remove());}
 function collectRules(){return [...$$('#rules .rule')].map(el=>{const q=c=>el.querySelector(c),num=(c,d)=>{const e=q(c);return e&&e.value!==''?parseFloat(e.value):d};
  const r={id:+el.dataset.id,en:q('.r-en').checked,name:q('.r-name').value,type:el.dataset.type,dir:q('.r-dir').value,thr:num('.r-thr'),
-  cool:num('.r-cool',60),rep:num('.r-rep',0),pri:+q('.r-pri').value,nclr:q('.r-nclr').checked,led:q('.r-led').checked,to:[...el.querySelectorAll('.r-to:checked')].map(c=>c.value)};
- if(r.type=='level')r.hyst=num('.r-hyst',1);else{r.win=num('.r-win',60);r.clr=num('.r-clr',75);}return r;});}
+  hold:num('.r-hold',0),cool:num('.r-cool',60),rep:num('.r-rep',0),pri:+q('.r-pri').value,nclr:q('.r-nclr').checked,led:q('.r-led').checked,to:[...el.querySelectorAll('.r-to:checked')].map(c=>c.value)};
+ if(r.type!='rate')r.hyst=num('.r-hyst',1);else{r.win=num('.r-win',60);r.clr=num('.r-clr',75);}return r;});}
 function addRule(type){if($$('#rules .rule').length>=12){alert('Up to 12 rules');return}
- const r=type=='level'?{type,name:'Pressure below 990',dir:'below',thr:990,hyst:1,cool:180,rep:0,pri:4}:{type,name:'Falling 1 mbar/hr',dir:'fall',thr:1,win:60,clr:75,cool:60,rep:0,pri:4};
+ const r={level:{type,name:'Pressure below 990',dir:'below',thr:990,hyst:1,cool:180,rep:0,pri:4},
+  temp:{type,name:'Frost warning',dir:'below',thr:2,hyst:1,hold:15,cool:360,rep:0,pri:4},
+  hum:{type,name:'Humidity above 70%',dir:'above',thr:70,hyst:5,hold:30,cool:360,rep:0,pri:3},
+  rate:{type,name:'Falling 1 mbar/hr',dir:'fall',thr:1,win:60,clr:75,cool:60,rep:0,pri:4}}[type];
  $('#rules').insertAdjacentHTML('beforeend',ruleHtml(r));const el=$('#rules').lastElementChild;el.querySelector('.r-del').onclick=()=>el.remove();el.querySelector('.r-name').focus();}
-$('#addrate').onclick=()=>addRule('rate');$('#addlevel').onclick=()=>addRule('level');
+$('#addrate').onclick=()=>addRule('rate');$('#addlevel').onclick=()=>addRule('level');$('#addtemp').onclick=()=>addRule('temp');$('#addhum').onclick=()=>addRule('hum');
+// Temperature rules are set in °C; show the °F equivalent next to the label as you type
+document.addEventListener('input',e=>{if(!e.target.classList.contains('r-thr'))return;const el=e.target.closest('.rule');if(!el||el.dataset.type!='temp')return;
+ const v=parseFloat(e.target.value);el.querySelector('.r-f').textContent=isNaN(v)?'':'= '+(v*9/5+32).toFixed(1)+' \u00b0F'});
 
 // Settings live in three forms (Rules, Connections, System); each saves only its own fields.
 async function loadConfig(only){try{const c=await api('/api/config');
@@ -297,7 +364,7 @@ $$('form.cfg').forEach(form=>form.onsubmit=async e=>{e.preventDefault();const f=
   else o[el.name]=el.value;}
  msg.textContent='Saving...';
  try{const r=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});
-  msg.textContent=r.reboot?'Saved. Rebooting to apply...':'Saved.';if(!r.reboot)loadConfig(f);loadStatus();}
+  msg.textContent=r.reboot?(status&&status.ap?'Saved. Rebooting to join your Wi-Fi: reconnect your phone or computer to your home network, then open http://barobuddy.local (or http://'+status.host+').':'Saved. Rebooting to apply...'):'Saved.';if(!r.reboot)loadConfig(f);loadStatus();}
  catch(err){msg.textContent='Save failed: '+err.message}});
 
 function showNets(r){const nets=r.networks||[],dl=$('#ssids'),box=$('#netlist');dl.innerHTML='';
@@ -310,15 +377,64 @@ async function scanWifi(start){$('#scanbtn').textContent='Scanning...';let r=nul
   await new Promise(res=>setTimeout(res,1000))}
  $('#scanbtn').textContent='Scan';if(!r)$('#netlist').textContent='Scan failed: no reply from the device.';}
 $('#scanbtn').onclick=()=>scanWifi(true);
+// Chart unit: the dashboard toggle (remembered in this browser) wins over the "Fahrenheit first" setting
+// "Currently: ..." in the chart titles, from the latest status (temperature in the chart's unit)
+// Sensor vs the Open-Meteo weather model at this location (sea-level pressure)
+function wxCompare(s){const w=s.geo&&s.geo.wx;if(!w||s.seaLevel==null){$('#wxcmp').textContent='';return}
+ const d=s.seaLevel-w.msl;
+ $('#wxcmp').textContent='Open-Meteo nearby: '+fmt(w.msl,1)+' mbar ('+(d>=0?'+':'\u2212')+Math.abs(d).toFixed(1)+')'+(!s.alt?' \u00b7 set altitude to compare':'');}
+// Peers: other units heard on this network (UDP heartbeats every 30 s)
+async function loadPeers(){try{const d=await api('/api/peers'),ps=d.units.filter(u=>!u.self);
+ $('#peercard').classList.toggle('hidden',!ps.length);if(!ps.length)return;
+ const ago=s=>s<90?'now':s<3600?Math.round(s/60)+' min ago':Math.round(s/3600)+' h ago';
+ $('#peertable').innerHTML='<tr><th>Unit</th><th>Pressure</th><th>Rate</th><th>Temp</th><th>Alerts</th><th>Seen</th></tr>'+ps.map(u=>
+  '<tr'+(u.online?'':' style="opacity:.55"')+'><td><a href="http://'+esc(u.ip)+'/" title="'+esc(u.host+' \u00b7 '+u.fw)+'">'+esc(u.name||u.id)+'</a></td><td>'+fmt(u.p,1)+'</td><td>'+(u.rate!=null?signed(u.rate,2):'--')+'</td><td>'+(u.t!=null?(tempF?fmt(u.t*9/5+32,1)+' \u00b0F':fmt(u.t,1)+' \u00b0C'):'--')+'</td><td>'+esc(u.alert||'')+'</td><td>'+ago(u.age)+'</td></tr>').join('');
+}catch(e){}}
+loadPeers();setInterval(loadPeers,30000);
+function curVals(){const s=status;if(!s)return;wxCompare(s);const f=chartF();
+ $('#curp').textContent=s.pressure!=null?'· Currently: '+fmt(s.pressure,1)+' mbar':'';
+ $('#curt').textContent=s.temp!=null?'· Currently: '+(f?fmt(s.temp*9/5+32,1)+' °F':fmt(s.temp,1)+' °C'):'';
+ $('#curh').textContent=s.hum!=null?'· Currently: '+fmt(s.hum,0)+' %':'';}
+const chartF=()=>{const u=localStorage.getItem('bbChartUnit');return u?u=='f':tempF};
+function showTUnit(){const f=chartF();curVals();$('#tunit').textContent=f?'°F':'°C';$$('#tunits button').forEach(b=>b.classList.toggle('on',(b.dataset.u=='f')==f))}
+$$('#tunits button').forEach(b=>b.onclick=()=>{localStorage.setItem('bbChartUnit',b.dataset.u);showTUnit();drawAll()});
+showTUnit();
+$('#wifisave').onclick=async()=>{const v=n=>$('#syscfg [name='+n+']').value,o={ssid:v('ssid').trim()};
+ if(!o.ssid){$('#wifimsg').textContent='Pick or type a network first.';return}
+ if(v('wpass'))o.wpass=v('wpass');if(v('apPass'))o.apPass=v('apPass');
+ $('#wifimsg').textContent='Saving...';
+ try{const r=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});
+  $('#wifimsg').textContent=!r.reboot?'Saved (no change).':status&&status.ap?'Saved. Joining '+o.ssid+': reconnect this phone or computer to your home network, then open http://barobuddy.local (or http://'+status.host+').':'Saved. Rebooting to join '+o.ssid+'...';}
+ catch(e){$('#wifimsg').textContent='Save failed: '+e.message}};
+async function loadFiles(){try{const d=await api('/api/files');const kb=b=>(b/1024).toFixed(1)+' KB';
+ $('#fsinfo').firstChild.textContent='Files on the device\'s flash ('+kb(d.used)+' of '+kb(d.total)+' used). ';
+ $('#bkhint').textContent='Download all settings and rules as a JSON file, or restore one (also copies settings to another unit). '+(d.secrets?'Passwords and tokens are included because an admin password is set; keep the file private.':'Passwords and tokens are left out because no admin password is set; restoring keeps the ones already saved on the device.');
+ const day=p=>{const m=p.match(/^\/h\/(\d+)\.bin$/);return m?new Date(m[1]*864e5).toISOString().slice(0,10):''};
+ $('#filetable').innerHTML='<tr><th>File</th><th>Size</th><th></th></tr>'+d.files.sort((a,b)=>a.path<b.path?-1:1).map(f=>'<tr><td>'+esc(f.path)+(day(f.path)?' <span class="sub">'+day(f.path)+'</span>':'')+'</td><td>'+kb(f.size)+'</td><td><a href="/api/file?path='+encodeURIComponent(f.path)+'">download</a>'+(day(f.path)?' · <a href="#" data-del="'+esc(f.path)+'">delete</a>':'')+'</td></tr>').join('');
+ $$('#filetable [data-del]').forEach(a=>a.onclick=async e=>{e.preventDefault();if(!confirm('Delete '+a.dataset.del+'? That day\'s history is gone for good.'))return;
+  try{await api('/api/file/delete?path='+encodeURIComponent(a.dataset.del),{method:'POST'});loadFiles()}catch(err){$('#filemsg').textContent='Delete failed: '+err.message}});
+}catch(e){$('#filemsg').textContent='Could not list files: '+e.message}}
+$('#filesbtn').onclick=loadFiles;
+$('#bkbtn').onclick=async()=>{const f=$('#bkfile').files[0];if(!f){$('#bkmsg').textContent='Pick a settings file first.';return}
+ let o;try{o=JSON.parse(await f.text())}catch(e){$('#bkmsg').textContent='Not a valid JSON file.';return}
+ if(!confirm('Replace the settings and rules with the ones in '+f.name+'? The device reboots.'))return;
+ for(const k of Object.keys(o))if(k[0]=='_')delete o[k];
+ $('#bkmsg').textContent='Restoring...';
+ try{await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});await api('/api/reboot',{method:'POST'});$('#bkmsg').textContent='Restored. Rebooting; reload in about 20 s.'}catch(e){$('#bkmsg').textContent='Restore failed: '+e.message}};
+$('[name=alt]').addEventListener('input',()=>{$('[name=altAuto]').checked=false});  // typed altitude wins
+$('#geobtn').onclick=()=>{post('/api/geo','#geomsg','Looking up; the result shows here in about 15 s.');setTimeout(loadStatus,15000)};
 
+function geoText(s){const g=s.geo||{};if(g.lat==null)return 'unknown ('+(g.status||'off')+')';
+ return g.lat+', '+g.lon+(g.acc!=null?' (±'+g.acc+' m)':'')+(g.elev!=null?', ground '+g.elev+' m':'')+'; altitude setting '+fmt(s.alt,0)+' m'+(g.status&&g.status!='ok'?' ['+g.status+']':'');}
 function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed(0)+' KB';
  const up=s.uptime,ut=Math.floor(up/86400)+'d '+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
  const rows=[['Device ID',s.id],['Firmware',s.fw+' ('+s.env+')'],['Uptime',ut],['Time',s.time],
   ['Wi-Fi',s.wifi?s.ssid+' ('+s.rssi+' dBm)':'not connected'],['IP / host',s.ip+' / '+s.host],
   ['Setup AP',s.ap?'on ('+s.apSsid+')':'off'],['Sensor',s.sensor+(s.sensorWarn?' ('+s.sensorWarn+')':'')],
   ['Home Assistant (MQTT)',s.mqtt],['Status LED',s.led],['History in RAM',s.histRam+' min ('+s.histPending+' not yet saved)'],
-  ['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+(s.psram?', PSRAM '+kb(s.psram):'')]];
+  ['Location',geoText(s)],['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+(s.psram?', PSRAM '+kb(s.psram):'')]];
  if(s.env)$('#fwenv').textContent=s.env;
+ const g=s.geo||{};if(g.lat!=null){$('#maplink').href='https://www.openstreetmap.org/?mlat='+g.lat+'&mlon='+g.lon+'#map=15/'+g.lat+'/'+g.lon;$('#maplink').style.display=''}
  $('#systable').innerHTML=rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+String(r[1]).replace(/</g,'&lt;')+'</td></tr>').join('');
  $('#notifystat').textContent='Last: '+s.notify;}
 
@@ -327,9 +443,9 @@ $('#testbtn').onclick=()=>{post('/api/test','#testmsg','Sent. Check your phone i
 $('#urgentbtn').onclick=()=>{post('/api/test?urgent=1','#testmsg','Urgent test sent (priority 5). Try it with the phone on silent / Do Not Disturb.');setTimeout(loadStatus,6000)};
 $('#rebootbtn').onclick=()=>{if(confirm('Reboot the device?'))post('/api/reboot','#maintmsg','Rebooting...')};
 $('#clearbtn').onclick=()=>{if(confirm('Delete all stored history?'))post('/api/clear-history','#maintmsg','History cleared.')};
-$('#resetbtn').onclick=()=>{if(confirm('Erase all settings (Wi-Fi included) and reboot into setup mode?'))post('/api/factory-reset','#maintmsg','Reset. Connect to the PressureMon setup network.')};
+$('#resetbtn').onclick=()=>{if(confirm('Erase everything: settings (Wi-Fi included), rules, history and the saved location, then reboot into setup mode? Download a settings backup and CSV export first if you want to keep them.'))post('/api/factory-reset','#maintmsg','Reset. Connect to the BarometricBuddy setup network.')};
 $('#fwbtn').onclick=()=>{const f=$('#fw').files[0];if(!f){$('#fwmsg').textContent='Choose a .bin file';return}
- const fd=new FormData();fd.append('firmware',f,f.name);const x=new XMLHttpRequest();x.open('POST','/update');
+ const fd=new FormData();fd.append('firmware',f,f.name);const x=new XMLHttpRequest();x.open('POST','/update');x.setRequestHeader('X-PM','1');
  x.upload.onprogress=e=>{if(e.lengthComputable)$('#fwmsg').textContent=Math.round(e.loaded/e.total*100)+'%'};
  x.onload=()=>{let err='';try{err=JSON.parse(x.responseText).error||''}catch(e){}
   $('#fwmsg').textContent=x.status==200?'Done. Rebooting...':'Failed: '+(err||'HTTP '+x.status);if(x.status==200)setTimeout(()=>location.reload(),12000)};

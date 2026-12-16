@@ -1,0 +1,181 @@
+# Home Assistant
+
+The device works without Home Assistant, but if you have it, it can show up there as a device with
+sensors and an alert event. Two ways to connect; use either or both.
+
+| | MQTT (recommended) | REST |
+|---|---|---|
+| Needs | an MQTT broker | nothing extra |
+| Set up | automatic (discovery) | YAML |
+| Alerts arrive | instantly, as an event | by polling |
+| Works when HA restarts | yes (retained state, re-announces) | yes |
+
+## MQTT
+
+### 1. A broker
+
+If you don't have one, install the **Mosquitto broker** add-on (Settings → Add-ons → Add-on store), start
+it, and add the **MQTT** integration (Settings → Devices & services). Create a Home Assistant user for the
+device (Settings → People → Users, e.g. `barobuddy`); the add-on accepts HA users as MQTT logins.
+
+### 2. The device
+
+**Connections → Home Assistant (MQTT)**: turn it on and fill in
+
+| Field | Value |
+|---|---|
+| Host | your HA address, e.g. `192.168.1.10` or `homeassistant.local` |
+| Port | `1883` |
+| User / password | the HA user from step 1 |
+| Base topic | leave the default `barobuddy/<id>` unless you have a reason |
+| Discovery prefix | `homeassistant` (HA's default) |
+
+Save. The System tab's status table shows "connected to ..." within a few seconds. If the broker can't be
+reached, the device retries with a growing delay (15 s up to 5 min) so the rest of it stays responsive.
+
+### 3. What appears in HA
+
+A device named after the unit (Settings → Devices & services → MQTT) with:
+
+| Entity | Type | Notes |
+|---|---|---|
+| Pressure | sensor, mbar | station pressure |
+| Sea-level pressure | sensor, mbar | uses the altitude setting |
+
+The pressure sensors are sent without HA's "pressure" device class on purpose. With it, HA would show
+them in its unit system's unit (inHg in a US install), and MQTT discovery has no way to suggest mbar.
+Statistics and history graphs work the same. Entities added by firmware before this change keep the unit
+HA picked then: open the entity's settings and set the unit to mbar, or delete the device in HA and
+let it be rediscovered.
+
+| Temperature | sensor, °C | HA converts to °F if your system uses it |
+| Humidity | sensor, % | empty with a BMP280-only board |
+| Pressure rate | sensor, mbar/h | over the dashboard window |
+| Active alerts | sensor | names of active rules, or `none` |
+| Alert / Rising alert / Falling alert | binary sensors | on while a rule is active |
+| Pressure alert | event | fires on every alert (see below) |
+
+State is published once a minute as one retained JSON message, so HA has values right after it restarts.
+The device publishes `online`/`offline` (last will) for availability.
+
+### 4. Alert automations
+
+The device doesn't put notifications on your phone through HA by itself: it fires the **Pressure alert**
+event, and an HA automation turns that into a phone notification. Until you add one, alerts and the
+**Send test notification** button only show up in the event entity's history (the device's status line
+says `home assistant queued` once it's published).
+
+The event fires for every rule that has **Home Assistant** ticked in its destinations, and for the test
+button. Event types: `rising`, `falling` (rate rules), `above`, `below` (level, temperature, humidity
+rules), `cleared`, `test`. Each event carries `rule`, `rule_type`, `value`, `threshold`, `priority`
+(1–5), `pressure`, `temperature`, `humidity`, `title` and `message`.
+
+#### Easiest: the blueprint
+
+[`docs/blueprints/barobuddy-notify.yaml`](blueprints/barobuddy-notify.yaml) shows alerts, tests and
+"cleared" messages as Home Assistant notifications (the bell in the sidebar). Each rule keeps one
+notification, so a new alert or its "cleared" message replaces the last one. Once the repository is on
+GitHub, import it from Settings → Automations & scenes → Blueprints → Import blueprint with the file's
+URL. Until then, copy it to `/config/blueprints/automation/barobuddy/barobuddy-notify.yaml` on the HA
+machine (File editor or Samba add-on), reload automations (Developer tools → YAML → Automations), then
+**Create automation** from it, pick the unit's Pressure alert entity, save, and press the device's
+**Send test notification**. For phone notifications, use the hand-written automation below.
+
+#### Or by hand
+
+```yaml
+alias: Pressure alert to phone
+triggers:
+  - trigger: state
+    entity_id: event.barometric_buddy_pressure_alert
+conditions:
+  - condition: template
+    value_template: >
+      {{ trigger.from_state is not none and trigger.from_state.state not in ['unavailable','unknown']
+         and trigger.to_state.attributes.event_type in ['rising','falling','above','below','test'] }}
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "{{ trigger.to_state.attributes.title }}"
+      message: "{{ trigger.to_state.attributes.message }}"
+```
+
+Check the entity id under Settings → Entities; it follows the device name (`Barometric Buddy` →
+`event.barometric_buddy_pressure_alert`).
+
+### Critical alerts on the phone
+
+Unlike ntfy, the Home Assistant companion app can send **iPhone Critical Alerts**, which sound even in
+silent mode and Do Not Disturb, and alarm-stream notifications on Android:
+
+```yaml
+actions:
+  - action: notify.mobile_app_your_iphone
+    data:
+      title: "{{ trigger.to_state.attributes.title }}"
+      message: "{{ trigger.to_state.attributes.message }}"
+      data:
+        push:
+          sound:
+            name: default
+            critical: 1
+            volume: 1.0
+  - action: notify.mobile_app_your_android
+    data:
+      title: "{{ trigger.to_state.attributes.title }}"
+      message: "{{ trigger.to_state.attributes.message }}"
+      data:
+        ttl: 0
+        priority: high
+        channel: alarm_stream
+```
+
+To send critical alerts only for one rule, add a condition on `trigger.to_state.attributes.rule`.
+
+### Other ideas
+
+- Graph pressure and rate on a dashboard with the history or statistics graph card.
+- Use the **Falling alert** binary sensor to close awnings or flash a light.
+- Run your own rules in HA from the **Pressure rate** sensor, and keep the device's rules as the backup
+  that works when HA is down.
+
+### Topics
+
+Units first set up before the Barometric Buddy rename used `pressuremon/<id>` topics and
+`pressuremon_<id>` ids. Current firmware removes those retained discovery entries when it connects and
+announces the device again under the new ids, so HA shows it as a new device (named after the unit):
+update any automations that used the old entity ids.
+
+| Topic | Contents |
+|---|---|
+| `barobuddy/<id>/state` | retained JSON: `pressure`, `sea_level`, `temperature`, `humidity`, `rate`, `active`, `rising`, `falling` |
+| `barobuddy/<id>/event` | alert events (JSON, as above) |
+| `barobuddy/<id>/status` | `online` / `offline` |
+| `homeassistant/.../barobuddy_<id>/.../config` | discovery (retained) |
+
+## REST (no broker)
+
+`/api/status` needs no login, so HA can poll it:
+
+```yaml
+rest:
+  - resource: http://barobuddy-xxxxxx.local/api/status
+    scan_interval: 60
+    sensor:
+      - name: "Pressure"
+        value_template: "{{ value_json.pressure }}"
+        unit_of_measurement: "mbar"
+        device_class: pressure
+      - name: "Pressure rate"
+        value_template: "{{ value_json.rate }}"
+        unit_of_measurement: "mbar/h"
+      - name: "Outdoor temperature"
+        value_template: "{{ value_json.temp }}"
+        unit_of_measurement: "°C"
+        device_class: temperature
+      - name: "Active pressure alerts"
+        value_template: "{{ value_json.active }}"
+```
+
+Use the IP address instead of the `.local` name if HA can't resolve mDNS. With REST, alerts are only seen
+when HA polls, so build automations on the `Active pressure alerts` sensor, or use MQTT for instant events.

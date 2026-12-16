@@ -1,15 +1,16 @@
-# Pressure Monitor (ESP32-S3 / ESP32)
+# Barometric Buddy (ESP32-S3 / ESP32)
 
-Stand-alone barometric pressure monitor. It measures the rate of pressure change on the device itself
+Barometric Buddy is a stand-alone barometric pressure monitor. It measures the rate of pressure change on the device itself
 and alerts when pressure rises or falls faster than a threshold (mbar/hr). No Home Assistant needed,
 but it integrates with HA when one is available.
 
 - Sensors: **BME280**, or the **AHT20 + BMP280** combo board, or a BMP280 alone (auto-detected)
 - Rate: least-squares slope over a configurable window (default 60 min), in mbar/hr
 - Alerts: a list of rules (rate in mbar/hr, or pressure level), each with its own threshold, window, cooldown, reminders, priority and destinations
-- Notifications: **ntfy**, **Home Assistant** (MQTT discovery), **Discord** webhook, generic **JSON webhook**, all at once if you like
+- Notifications: **ntfy**, **Home Assistant** (MQTT discovery), **Discord** webhook, generic **JSON webhook**, all at once if you like (guides in [`docs/`](docs/))
 - Web dashboard with charts (6 h to 30 d), settings page, Wi-Fi setup portal, OTA firmware upload
-- History: 1-minute averages on internal flash (LittleFS, ~9.9 MB on the S3, default 60 days kept). No SD card. CSV export from the System page.
+- History: 1-minute averages on internal flash (LittleFS, ~9.9 MB on the S3, default 60 days kept). No SD card. CSV export, file browser and settings backup on the System page.
+- Location from nearby Wi-Fi (BeaconDB, opt-out) to fill in the altitude for sea-level pressure
 - Boards: ESP32-S3 N16R8 (main target) and classic ESP32 devkits (`esp32dev`, e.g. the old ESPHome sensor)
 
 ## Hardware
@@ -46,33 +47,38 @@ folder. The device refuses an image built for the other chip.
 The tooling follows net2rf-led: `tools/version.py` (version from `git describe`), `tools/embed_ui.py`
 (gzips `web/index.html` into `src/web_ui.h`, so edit the HTML file, not the header), `tools/merge_factory.py`.
 
-### ntfy default topic
-`platformio.ini` sets `DEFAULT_NTFY_TOPIC="your_long_random_topic"`, so every freshly flashed or
-factory-reset unit starts with ntfy on and that topic set. Remove that line to ship units with ntfy off.
+### Notifications start off
+Every build ships with **no notification destination configured**: ntfy is off with no topic, and Home
+Assistant, Discord and the webhook are off too. A new or factory-reset unit sends nothing until someone sets
+up a destination on the Connections tab or through the API (see [Configure by API](#configure-by-api)).
+There is deliberately no shared default topic: on public ntfy anyone who knows a topic can read it, and the
+messages carry the device's IP address and location in the house's network.
+
+### Setup network password
+The setup network (`BarometricBuddy-xxxxxx`) uses WPA2 with the password **`barobuddy`** on new and
+factory-reset units. Change it per unit under System → Wi-Fi → Setup network password (8–63 characters), or
+for all units you build with `'-DDEFAULT_AP_PASS="your-password"'` in `platformio_local.ini`.
 
 ### Fleet topic (system messages)
-To see every unit you build come online, set a fleet topic in `platformio_local.ini` (git-ignored, so the
-name stays out of the repo):
-
-```ini
-[local]
-build_flags =
-    '-DDEFAULT_NTFY_SYS_TOPIC="your_long_random_fleet_topic"'
-```
-
-New and factory-reset units then send their system messages (started, updated, monitoring active, sensor
-problems) there, titled with the device name and id, e.g. "Office (5915cc): Started". The host can change
-or clear it under Connections → ntfy → System topic, or turn system messages off. Units that already have
-saved settings keep their current system topic until changed or factory reset.
+To see every unit you look after come online, create one long random ntfy topic for yourself and paste it
+into each unit's **Connections → ntfy → System topic** (or set `ntfySysTopic` by API). System messages
+(started, updated, monitoring active, sensor problems) then go there, titled with the device name and id,
+e.g. "Office (5915cc): Started", while alerts go to the household's own topic.
 
 ## First-time setup
 
-1. Power it up. With no Wi-Fi saved it opens a network **PressureMon-xxxxxx** (open, setup only).
+1. Power it up. With no Wi-Fi saved it opens a network **BarometricBuddy-xxxxxx** (password `barobuddy`
+   unless the build or the host changed it).
 2. Join it; the setup page opens (or browse to http://192.168.4.1).
 3. System → Wi-Fi: tap a network from the list (or Scan again), enter the password, Save. It reboots and joins.
-4. Find it at **http://pressuremon-xxxxxx.local** or its IP (shown on the router or in the serial log).
-5. Set an **admin password** (System → Device). The dashboard stays public; settings need user `admin`.
-6. System → **Send test notification**.
+4. Find it at **http://barobuddy.local**. A unit that isn't set up yet also answers to that name, until
+   settings are first saved from the home network (or after a factory reset). Its permanent address is
+   **http://barobuddy-xxxxxx.local** (xxxxxx = the end of the setup network's name), or its IP from the
+   router. If two new units are on the network at once, use the permanent addresses.
+5. Optionally set an **admin password** (System → Device). The dashboard stays public; settings need user
+   `admin`. Without one, anyone on the home network can change settings.
+6. Set up notifications on the Connections tab (see [Notifications](#notifications)) and press **Send test
+   notification**.
 
 **Clock.** Time comes from NTP: `pool.ntp.org` by default (System → Device → NTP server; use your router's
 address if the network blocks internet time servers), with time.google.com and time.nist.gov as fallbacks.
@@ -80,8 +86,17 @@ Until the clock is set (for example power is back but the internet isn't), readi
 uptime (up to 24 h) and added to the history with their real times once it syncs. Rates and alerts start
 at that point.
 
+**Location and altitude.** After joining Wi-Fi (and weekly), the device sends the nearby access points'
+hardware addresses to [BeaconDB](https://beacondb.net), a free open location service, and looks up the
+ground elevation at that spot from Open-Meteo. While **Set altitude from location** is on, that fills in
+the altitude used for sea-level pressure (and level rules); typing an altitude turns it off. If BeaconDB
+doesn't know the nearby networks yet, it falls back to a city-level guess from the IP address, which is
+shown under System but not used for the altitude. Turn the lookup off with **Look up location from Wi-Fi**
+(System → Device). Rate alerts don't depend on location or altitude at all.
+
 If the saved Wi-Fi is unreachable for 30 s, the setup network comes back alongside so you can fix it.
-Hold **BOOT** for 6 s while running to factory reset.
+Hold **BOOT** for 6 s while running to factory reset. A factory reset (button or System → Maintenance) erases
+everything: settings, rules, history and the saved location.
 
 ## Alert rules
 
@@ -89,11 +104,17 @@ Alerts are a list of rules (up to 12), edited on the Rules tab and stored on the
 `config.json`. Each rule has its own state, cooldown and reminders, so a 1 mbar/hr and a 2 mbar/hr rule
 both fire when pressure falls 2 mbar/hr. Use the ntfy priority to make the bigger one louder.
 
-Two rule types:
+Rule types:
 
 - **rate**: rate of change in mbar/hr, from a best-fit line over `win` minutes (needs 80% of the window filled).
   `dir` is `rise`, `fall` or `either`. Clears when the rate drops below `clr`% of the threshold.
 - **level**: sea-level pressure in mbar. `dir` is `above` or `below`. Clears once pressure is `hyst` mbar back.
+- **temp**: temperature in °C (the editor shows the °F equivalent), e.g. a frost warning below 2 °C.
+- **hum**: relative humidity in %, e.g. above 70 % for a damp basement. Needs a humidity sensor.
+
+Any rule can have a **hold time** (`hold`, minutes): the condition has to last that long before the
+rule alerts, like the old Home Assistant automation's "sustained for 35 minutes". While it waits, the
+dashboard shows the rule as "(holding)".
 
 Stored format (also what `GET/POST /api/config` uses under `"rules"`):
 
@@ -113,12 +134,13 @@ Stored format (also what `GET/POST /api/config` uses under `"rules"`):
 | `id` | Stable id (assigned automatically) | |
 | `en` | Enabled | true |
 | `name` | Shown in notifications (max 31 chars) | |
-| `type` | `rate` or `level` | rate |
-| `dir` | rate: `rise` / `fall` / `either`; level: `above` / `below` | fall / below |
-| `thr` | mbar/hr (rate) or mbar (level), always positive | 1.5 |
+| `type` | `rate`, `level` (pressure), `temp` or `hum` | rate |
+| `dir` | rate: `rise` / `fall` / `either`; others: `above` / `below` | fall / below |
+| `thr` | mbar/hr (rate, positive), mbar, °C or % | 1.5 |
+| `hold` | Condition must last this many minutes before alerting (0–720) | 0 |
 | `win` | Rate window in minutes (10–360) | 60 |
 | `clr` | Rate: clears below this % of `thr` | 75 |
-| `hyst` | Level: clears this many mbar back past `thr` | 1.0 |
+| `hyst` | Level, temp, hum: clears this far back past `thr` (mbar, °C or %) | 1.0 |
 | `cool` | Minimum minutes between alerts from this rule | 60 |
 | `rep` | Remind every N minutes while still active (0 = once) | 0 |
 | `nclr` | Send a "cleared" message (only if the alert was sent) | true |
@@ -126,7 +148,29 @@ Stored format (also what `GET/POST /api/config` uses under `"rules"`):
 | `to` | Any of `ntfy`, `ha`, `discord`, `webhook` | all |
 | `led` | Show this rule's alert / approaching state on the status LED | true |
 
-A fresh unit starts with two rules: rising and falling at 1.5 mbar/hr over 60 minutes.
+A fresh unit starts with two rules: rising and falling at 1.5 mbar/hr over 60 minutes, priority 5.
+
+### Daily summary
+
+Rules tab → Daily summary sends one quiet message a day at the hour you pick (local time): the 24-hour
+pressure low and high with their times, the 3-hour trend, and the temperature and humidity range. It goes
+to the ntfy alert topic at priority 2, to Discord, and to the webhook (`"event": "summary"`), when those are
+set up; not to Home Assistant, which has the data already.
+
+## Dashboard
+
+- **Pressure** with Open-Meteo's current sea-level pressure for your location underneath (needs the
+  location lookup). A steady difference usually means the altitude setting is off; a difference that
+  grows over weeks points at sensor drift.
+- **Rate of change** over the dashboard window, plus the **3-hour tendency** in words ("falling
+  slowly", "rising quickly", using the usual barometer bands: under 0.1 mbar steady, up to 1.5 slowly,
+  3.5, 6, more is very rapid).
+- **Charts** for pressure, temperature (°C/°F toggle) and humidity. Hover or touch a chart to read the
+  exact value and time.
+- **Other Barometric Buddies on this network**: units find each other with a small UDP broadcast on
+  port 42424 every 30 seconds and list each other's pressure, rate, temperature and active alerts, with
+  a link to each one. Units are independent; there is no master. They also advertise `_barobuddy._tcp`
+  over mDNS.
 
 ## Status LED
 
@@ -151,91 +195,81 @@ threshold, 0 = off (75; level rules count as approaching within their `hyst`), `
 in local time (equal = none), `ledQa` still show alerts in quiet hours (true), `ledPin` (-1 = none) and
 `ledRgb`. Changing the pin or type reboots. Alert and approaching states update once a minute with the rules.
 
-## Home Assistant
+## Notifications
 
-Two options; use either or both.
+Each rule picks its destinations; set the destinations up on the Connections tab. Guides:
 
-**MQTT (recommended).** Needs a broker (e.g. the Mosquitto add-on). Enable MQTT in Settings and the device
-appears under Settings → Devices with these entities: Pressure, Sea-level pressure, Temperature, Humidity,
-Pressure rate (mbar/h), Active alerts (rule names), Alert, Rising alert, Falling alert, and an **event**
-entity, *Pressure alert*, with event types `rising`, `falling`, `above`, `below`, `cleared`, `test`. Each
-event carries `rule`, `value`, `threshold`, `title` and `message`. A rule only reaches HA if `ha` is in its `to` list.
+| Destination | Good for | Guide |
+|---|---|---|
+| **ntfy** | phone alerts with no account; system messages; self-hostable | [docs/ntfy.md](docs/ntfy.md) |
+| **Home Assistant** (MQTT) | sensors and automations in HA; iPhone critical alerts via the companion app | [docs/home-assistant.md](docs/home-assistant.md) |
+| **Discord** | a shared channel for family or neighbours | [docs/discord.md](docs/discord.md) |
+| **Webhook** | Node-RED, n8n, scripts, anything else | [docs/webhook.md](docs/webhook.md) |
 
-Example automation:
+**Send test notification** (Connections tab) goes to every enabled destination with the current pressure,
+temperature (°C and °F), humidity and rate. **Send urgent test** does the same at ntfy priority 5, to check
+how the phone handles an urgent alert in silent mode or Do Not Disturb.
 
-```yaml
-alias: Pressure alert to phone
-triggers:
-  - trigger: state
-    entity_id: event.pressure_monitor_pressure_alert
-conditions:
-  - condition: template
-    value_template: "{{ trigger.to_state.attributes.event_type in ['rising','falling','above','below'] }}"
-actions:
-  - action: notify.mobile_app_your_phone
-    data:
-      title: "{{ trigger.to_state.attributes.title }}"
-      message: "{{ trigger.to_state.attributes.message }}"
-```
+### ntfy in short
 
-Topics: `pressuremon/<id>/state` (retained JSON), `pressuremon/<id>/event`, `pressuremon/<id>/status` (online/offline).
+Install the ntfy app, subscribe to a long random topic, enter the same topic on the device. Alerts and
+reminders use each rule's priority (1–5; 5 = max / urgent), "cleared" messages and tests use 3, the urgent
+test 5. Whether 5 breaks through Do Not Disturb depends on the phone: Android can allow it, iPhone can't
+(use HA's critical alerts there). Self-hosting, tokens and details: [docs/ntfy.md](docs/ntfy.md).
 
-**REST (no broker).** `/api/status` needs no login:
-
-```yaml
-rest:
-  - resource: http://pressuremon-xxxxxx.local/api/status
-    scan_interval: 60
-    sensor:
-      - name: "Pressure"
-        value_template: "{{ value_json.pressure }}"
-        unit_of_measurement: "mbar"
-        device_class: pressure
-      - name: "Pressure rate"
-        value_template: "{{ value_json.rate }}"
-        unit_of_measurement: "mbar/h"
-      - name: "Active pressure alerts"
-        value_template: "{{ value_json.active }}"
-```
-
-## ntfy
-
-Install the ntfy app and subscribe to the topic. On the public server, anyone who knows the topic can read
-it, so keep it long and random. Messages are sent with ntfy's JSON publish API; alerts and reminders use
-each rule's priority (`pri`), tests and "cleared" messages use the default priority (3). Tapping a
-notification opens the device dashboard (when the phone is on the same network).
-
-**Priority.** ntfy's highest level is **5 (max / urgent)**: long vibration bursts and a pop-over
-notification. Use it for the rule that must wake someone. ntfy has no separate "critical" flag; whether 5
-gets through Do Not Disturb depends on the phone. On Android you can let the ntfy app (or its max-priority
-notification channel) override Do Not Disturb in the system notification settings. On iPhone, true
-Critical Alerts need an Apple entitlement that ntfy doesn't advertise, so don't rely on 5 breaking
-through Do Not Disturb or silent mode there. A Pushover destination (open item) is the option if that matters.
-
-**System messages** (`ntfySys`, on by default) go to `ntfySysTopic` if set (see "Fleet topic"), otherwise to
+**System messages** (`ntfySys`, on by default once ntfy is set up) go to `ntfySysTopic` if set (see "Fleet topic"), otherwise to
 the alert topic. Titles include the device id:
 
 | Message | When | ntfy priority |
 |---|---|---|
-| Started / Firmware updated | after boot, once the clock is set (at most 30 s after Wi-Fi connects): version (and previous version), restart reason, IP, RSSI, sensor | 2, or 4 after a crash, watchdog or brownout |
+| Started / Firmware updated | after boot, once the clock is set (at most 30 s after Wi-Fi connects): version (and previous version), restart reason, sensor; IP and Wi-Fi signal only with **Hide network details** off | 2, or 4 after a crash, watchdog or brownout |
 | Monitoring active | the dashboard rate (`window`) is available, so alerts are armed | 2 |
 | Sensor problem | no pressure readings for 2 minutes | 4 |
 | Sensor back | readings resumed | 3 |
-
-Failed sends are retried 3 times (5, 10, 15 s apart), except 4xx errors such as a bad topic or token.
 
 ## Web API
 
 | Method | Path | Auth | |
 |---|---|---|---|
-| GET | `/api/status` | no | live values, rate, alert state, device info |
-| GET | `/api/history?hours=24` | no | bucket-averaged chart data (≤600 points) |
-| GET | `/api/export.csv?days=30` | no | 1-minute history as CSV (1–365 days), streamed; also System → Export history |
+| GET | `/api/status` | no | live values, rate, alert state, device info, location |
+| GET | `/api/history?hours=24` | no | bucket-averaged chart data (≤600 points, up to 31 days) |
+| GET | `/api/export.csv?days=30` | no | 1-minute history as CSV (1–365 days), streamed. Columns: `epoch, time_utc, time_local, pressure_mbar, sea_level_mbar, temperature_c, temperature_f, humidity_pct` |
 | GET/POST | `/api/config` | yes | settings (secrets masked; empty = keep, `-` = clear) |
-| GET | `/api/scan` | yes | Wi-Fi scan |
-| POST | `/api/test` | yes | test notification to every destination |
+| GET | `/api/scan` | yes | Wi-Fi scan (`?start=1` starts one) |
+| POST | `/api/test` | yes | test notification to every destination; `?urgent=1` for the priority 5 test |
+| POST | `/api/geo` | yes | look up the location now |
+| GET | `/api/files` | yes | files on flash (`path`, `size`), used / total bytes |
+| GET | `/api/file?path=/h/20438.bin` | yes | download a file. `/config.json` is generated from the live settings and includes passwords and tokens only when an admin password is set |
+| POST | `/api/file/delete?path=/h/<day>.bin` | yes | delete a history day file (only those) |
 | POST | `/api/reboot`, `/api/clear-history`, `/api/factory-reset` | yes | |
 | POST | `/update` | yes | firmware upload (multipart) |
+| GET | `/api/peers` | no | this unit and the other units heard on the network |
+| GET | `/api/docs`, `/api/openapi.yaml` | no | API reference: Swagger UI (loads from unpkg.com, so the browser needs internet) over the [OpenAPI file](docs/openapi.yaml) |
+
+"Auth" means basic auth (user `admin`) when an admin password is set; after 5 wrong passwords an
+address is locked out for 30 seconds (HTTP 429). In addition, every request that
+changes something (all POSTs) must carry an `X-PM: 1` header, and settings requests must be addressed to
+the device's own IP, `barobuddy-<id>` name or 192.168.4.1. Browsers can't add that header to a
+cross-site request, so a malicious web page opened on the home network can't reset, reconfigure or flash
+the device, even with no admin password. From scripts: `curl -X POST -H "X-PM: 1" http://<ip>/api/test`.
+
+### Configure by API
+
+Everything on the settings pages can be set with one POST, which is handy for setting up several units.
+Send only the keys you want to change (names as in `GET /api/config`):
+
+```sh
+curl -X POST http://barobuddy-xxxxxx.local/api/config \
+  -H "X-PM: 1" -H "Content-Type: application/json" \
+  -d '{"ntfyEn":true,"ntfyTopic":"your_long_random_topic","ntfySysTopic":"your_fleet_topic"}'
+```
+
+Add `-u admin:<password>` if an admin password is set. ntfy keys: `ntfyEn`, `ntfyServer`, `ntfyTopic`,
+`ntfyToken`, `ntfySys` (system messages on/off), `ntfySysTopic`. A restored settings backup uses the same
+endpoint.
+
+**Settings backup:** System → Settings backup downloads `/config.json`; **Restore** posts it back to
+`/api/config` and reboots. It also works to copy settings to another unit (the Wi-Fi settings come along).
 
 ## Other boards
 
@@ -255,8 +289,10 @@ src/AlertEngine.*    per-rule alert state machine
 src/Notify.*         ntfy / Discord / webhook sender task
 src/MqttHA.*         Home Assistant MQTT discovery, state and events
 src/Net.*            Wi-Fi, setup AP + captive portal, mDNS, NTP
+src/Geo.*            Wi-Fi geolocation (BeaconDB) and elevation (Open-Meteo)
 src/Led.*            status LED patterns (own task)
-src/WebUI.*          HTTP API, OTA
+src/WebUI.*          HTTP API, OTA, file browser
 src/Config.*         settings (JSON on LittleFS)
 web/index.html       the web UI (embedded at build time)
+docs/                ntfy, Home Assistant, Discord and webhook guides
 ```

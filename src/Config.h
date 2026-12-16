@@ -19,13 +19,15 @@ struct AlertRule {
   bool enabled = true;
   String name;
   bool isLevel = false;      // false = rate rule, true = level rule
+  uint8_t metric = 0;        // level rules: 0 sea-level pressure (mbar), 1 temperature (°C), 2 humidity (%)
+  uint16_t holdMin = 0;      // condition must last this long before the rule fires (0 = at once)
   int8_t dir = -1;           // rate: 1 rise, -1 fall, 0 either; level: 1 above, -1 below
-  float threshold = 1.5f;    // mbar/hr (rate) or mbar (level), always positive
+  float threshold = 1.5f;    // mbar/hr (rate, positive), or the level in the metric's unit
   uint16_t windowMin = 60;   // rate rules
   uint16_t cooldownMin = 60; // min time between alerts from this rule
   uint16_t repeatMin = 0;    // remind while still active (0 = once per event)
   uint8_t clearPct = 75;     // rate: clears below threshold * clearPct%
-  float hysteresis = 1.0f;   // level: clears this many mbar back past the threshold
+  float hysteresis = 1.0f;   // level: clears this far back past the threshold (metric's unit)
   bool notifyClear = true;
   uint8_t priority = 4;      // ntfy priority 1..5
   uint8_t dests = DEST_ALL;
@@ -36,18 +38,22 @@ static constexpr size_t MAX_RULES = 12;
 
 struct AppConfig {
   // Device
-  String deviceName = "Pressure Monitor";
+  String deviceName = PRODUCT_NAME;
   String adminPass = "";                      // empty = no login required
   String tz = "EST5EDT,M3.2.0,M11.1.0";       // POSIX TZ string
   String ntpServer = "pool.ntp.org";          // primary; time.google.com and time.nist.gov are fallbacks
   float altitudeM = 0;                        // for sea-level pressure display
+  bool altAuto = true;                        // set altitude from the Wi-Fi location's ground elevation
+  bool geo = true;                            // look up location from nearby Wi-Fi (BeaconDB)
   float tempOffset = 0;                       // °C, corrects self-heating
   float humOffset = 0;                        // %RH
   String sensorType = "auto";                 // auto | bme280 | aht20_bmp280 | bmp280
 
   // Wi-Fi
   String wifiSsid;
+  bool setupDone = false;  // settings saved from the home network once; ends the barobuddy.local name
   String wifiPass;
+  String apPass = DEFAULT_AP_PASS;  // setup network (AP) password, 8-63 chars
 
   // Alerts
   uint16_t windowMin = 60;      // window for the rate shown on the dashboard / sent to HA
@@ -66,25 +72,20 @@ struct AppConfig {
 
   // Storage
   uint16_t retentionDays = 60;
+  uint8_t flushMin = 5;      // history RAM -> flash every N minutes (1-60); a power cut loses up to N
+  bool tempF = false;        // show Fahrenheit first (both units are always shown)
+  bool summaryOn = false;    // daily summary message (ntfy alert topic, Discord, webhook)
+  uint8_t summaryHour = 8;   // local hour it's sent at
 
-  // ntfy (DEFAULT_NTFY_TOPIC in platformio.ini pre-fills every new unit)
-#ifdef DEFAULT_NTFY_TOPIC
-  bool ntfyEnabled = true;
-  String ntfyTopic = DEFAULT_NTFY_TOPIC;
-#else
+  // ntfy: off and without a topic until configured (no shared default topic: public topics are readable
+  // by anyone who knows them, and messages carry the device's IP)
   bool ntfyEnabled = false;
   String ntfyTopic;
-#endif
   String ntfyServer = "https://ntfy.sh";
   String ntfyToken;
   bool ntfySystem = true;       // device messages: startup / update, warm-up done, sensor lost / back
-  // System messages topic, empty = same topic as alerts. DEFAULT_NTFY_SYS_TOPIC (set in the git-ignored
-  // platformio_local.ini) pre-fills a fleet topic so the builder sees every unit come online.
-#ifdef DEFAULT_NTFY_SYS_TOPIC
-  String ntfySysTopic = DEFAULT_NTFY_SYS_TOPIC;
-#else
-  String ntfySysTopic;
-#endif
+  String ntfySysTopic;          // system messages topic (e.g. a fleet topic); empty = same as alerts
+  bool hideNet = true;          // keep the IP address / Wi-Fi details out of notifications
 
   // MQTT / Home Assistant
   bool mqttEnabled = false;
@@ -93,7 +94,7 @@ struct AppConfig {
   String mqttUser;
   String mqttPass;
   String mqttPrefix = "homeassistant";
-  String mqttBase;              // empty = pressuremon/<id>
+  String mqttBase;              // empty = barobuddy/<id>
 
   // Discord webhook
   bool discordEnabled = false;
@@ -114,6 +115,7 @@ bool save();
 void factoryReset();
 std::vector<AlertRule> defaultRules();
 void ruleToJson(const AlertRule& r, JsonObject o);
+const char* typeName(const AlertRule& r);  // rate | level | temp | hum
 const char* dirName(const AlertRule& r);
 // includeSecrets=false masks passwords/tokens and adds a "_has" object
 void toJson(JsonDocument& doc, bool includeSecrets);

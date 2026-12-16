@@ -12,7 +12,6 @@ namespace Sensors {
 bool begin(int sda, int scl, const String& type);
 // Raw readings (no user offsets). pressure in mbar. NAN if unavailable.
 bool read(float& pressureMbar, float& tempC, float& humidity);
-bool ok();
 String describe();   // e.g. "BME280 @0x76" or "AHT20 + BMP280 @0x77"
 String warning();    // non-empty when the hardware doesn't match the chosen type
 }  // namespace Sensors

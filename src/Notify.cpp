@@ -9,6 +9,7 @@
 
 #include "Config.h"
 #include "MqttHA.h"
+#include "Net.h"
 #include "Shared.h"
 
 namespace {
@@ -90,6 +91,7 @@ void task(void*) {
       name = cfg.deviceName;
     }
     if (sys) dEn = wEn = mEn = false;  // system messages are ntfy only
+    if (ev.kind == AlertKind::Summary) mEn = false;  // HA has the data itself
     if (sys && !nEn) continue;          // nothing to do, keep the last alert status
 
     String title = Notify::title(ev, name);
@@ -108,12 +110,14 @@ void task(void*) {
       d["title"] = title;
       d["message"] = msg;
       bool urgent = ev.kind == AlertKind::Alert || ev.kind == AlertKind::Reminder || sys ||
-                    ev.kind == AlertKind::Test;  // test: 3, or 5 for the urgent test
+                    ev.kind == AlertKind::Test || ev.kind == AlertKind::Summary;  // test: 3 or 5; summary: 2
       d["priority"] = urgent ? ev.priority : 3;
       // Tapping the notification opens the dashboard (works when the phone is on the same network)
-      if (WiFi.status() == WL_CONNECTED) d["click"] = "http://" + WiFi.localIP().toString() + "/";
+      // With "hide network details" the link uses the mDNS name instead of the IP address
+      if (WiFi.status() == WL_CONNECTED)
+        d["click"] = "http://" + (cfg.hideNet ? Net::hostname() + ".local" : WiFi.localIP().toString()) + "/";
       JsonArray tags = d["tags"].to<JsonArray>();
-      if (sys) tags.add(ev.tag[0] ? ev.tag : "information_source");
+      if (sys || ev.kind == AlertKind::Summary) tags.add(ev.tag[0] ? ev.tag : "information_source");
       else if (ev.kind == AlertKind::Cleared) tags.add("white_check_mark");
       else if (ev.kind == AlertKind::Test) tags.add(ev.priority >= 5 ? "rotating_light" : "test_tube");
       else if (ev.dir > 0) tags.add(ev.isLevel ? "arrow_up" : "chart_with_upwards_trend");
@@ -139,10 +143,14 @@ void task(void*) {
       d["id"] = deviceId;
       d["event"] = Notify::eventType(ev);
       d["rule"] = ev.rule;
-      d["rule_type"] = ev.isLevel ? "level" : "rate";
+      d["rule_type"] = !ev.isLevel ? "rate" : (ev.metric == 1 ? "temp" : (ev.metric == 2 ? "hum" : "level"));
       d["value"] = ev.value;
       d["threshold"] = ev.threshold;
       d["pressure"] = ev.pressure;
+      d["temperature_c"] = ev.tempC;
+      d["humidity_pct"] = ev.humidity;
+      d["priority"] = ev.priority;
+      d["reminder"] = ev.kind == AlertKind::Reminder;
       d["window_min"] = ev.windowMin;
       d["time"] = ev.t;
       d["title"] = title;
@@ -189,6 +197,23 @@ void system(const char* title, const String& text, uint8_t priority, const char*
   if (queue && xQueueSend(queue, &ev, 0) != pdTRUE) Serial.println("[notify] queue full, dropped system message");
 }
 
+void summary(const String& text) {
+  AlertEvent ev{};
+  ev.kind = AlertKind::Summary;
+  ev.priority = 2;
+  ev.dests = DEST_NTFY | DEST_DISCORD | DEST_WEBHOOK;
+  ev.value = ev.threshold = NAN;
+  ev.pressure = live.pressure;
+  ev.tempC = live.tempC;
+  ev.humidity = live.humidity;
+  ev.t = timeValid() ? nowEpoch() : 0;
+  strlcpy(ev.rule, "Daily summary", sizeof(ev.rule));
+  strlcpy(ev.text, text.c_str(), sizeof(ev.text));
+  strlcpy(ev.tag, "bar_chart", sizeof(ev.tag));
+  Serial.printf("[notify] summary: %s\n", ev.text);
+  if (queue && xQueueSend(queue, &ev, 0) != pdTRUE) Serial.println("[notify] queue full, dropped summary");
+}
+
 String status() {
   Lock l(statusMutex);
   return statusText;
@@ -197,6 +222,7 @@ String status() {
 const char* eventType(const AlertEvent& ev) {
   if (ev.kind == AlertKind::Test) return "test";
   if (ev.kind == AlertKind::System) return "system";
+  if (ev.kind == AlertKind::Summary) return "summary";
   if (ev.kind == AlertKind::Cleared) return "cleared";
   if (ev.isLevel) return ev.dir > 0 ? "above" : "below";
   return ev.dir > 0 ? "rising" : "falling";
@@ -208,17 +234,24 @@ String title(const AlertEvent& ev, const String& name) {
       return name + (ev.priority >= 5 ? ": urgent test notification" : ": test notification");
     case AlertKind::System: return name + " (" + deviceId + "): " + ev.rule;  // id: tells units apart on a fleet topic
     case AlertKind::Cleared: return name + ": " + ev.rule + " cleared";
+    case AlertKind::Summary: return name + ": daily summary";
     case AlertKind::Reminder: return name + ": " + ev.rule + " (still active)";
     default: return name + ": " + ev.rule;
   }
 }
 
+// "21.6 °C / 70.9 °F", Fahrenheit first if that's the chosen unit
+String tempText(float c) {
+  String sc = String(c, 1) + " \xC2\xB0" "C", sf = String(c * 9.0f / 5.0f + 32.0f, 1) + " \xC2\xB0" "F";
+  return cfg.tempF ? sf + " / " + sc : sc + " / " + sf;
+}
+
 String message(const AlertEvent& ev) {
-  if (ev.kind == AlertKind::System) return ev.text;
+  if (ev.kind == AlertKind::System || ev.kind == AlertKind::Summary) return ev.text;
   String p = isnan(ev.pressure) ? String("--") : String(ev.pressure, 1);
   if (ev.kind == AlertKind::Test) {
     String m = "Notifications are working. Now " + p + " mbar";
-    if (!isnan(ev.tempC)) m += ", " + String(ev.tempC, 1) + " \xC2\xB0" "C";
+    if (!isnan(ev.tempC)) m += ", " + tempText(ev.tempC);
     if (!isnan(ev.humidity)) m += ", " + String(ev.humidity, 0) + " % RH";
     m += ", rate " + (isnan(ev.value) ? String("not available yet") : signedRate(ev.value) + " mbar/hr") + ".";
     if (ev.priority >= 5)
@@ -227,6 +260,16 @@ String message(const AlertEvent& ev) {
     return m;
   }
 
+  if (ev.isLevel && ev.metric == 1) {  // temperature, in both units
+    String now = tempText(ev.value), thr = tempText(ev.threshold);
+    if (ev.kind == AlertKind::Cleared) return "Temperature is back to " + now + ".";
+    return "Temperature " + now + ", " + (ev.dir > 0 ? "above " : "below ") + thr + ".";
+  }
+  if (ev.isLevel && ev.metric == 2) {
+    String now = String(ev.value, 0) + " % RH", thr = String(ev.threshold, 0) + " %";
+    if (ev.kind == AlertKind::Cleared) return "Humidity is back to " + now + ".";
+    return "Humidity " + now + ", " + (ev.dir > 0 ? "above " : "below ") + thr + ".";
+  }
   if (ev.isLevel) {
     String lvl = String(ev.value, 1);
     if (ev.kind == AlertKind::Cleared) return "Pressure is back to " + lvl + " mbar.";

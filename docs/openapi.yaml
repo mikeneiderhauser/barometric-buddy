@@ -1,0 +1,291 @@
+openapi: 3.0.3
+info:
+  title: Barometric Buddy API
+  description: |
+    Local HTTP API of a Barometric Buddy unit. The same file is served by the device at
+    `/api/openapi.yaml`, and `/api/docs` shows it in Swagger UI (loaded from a CDN, so the browser
+    needs internet access).
+
+    **Auth.** When an admin password is set, endpoints marked with the lock need HTTP basic auth,
+    user `admin`. After 5 wrong passwords from one address, that address gets `429` for 30 seconds.
+
+    **Changes.** Every POST must carry an `X-PM: 1` header, and settings requests must be addressed to
+    the device's own IP, `barobuddy-<id>` name or 192.168.4.1. Browsers can't add that header to a
+    cross-site request, so a web page can't reconfigure the device behind your back.
+  version: "1"
+servers:
+  - url: /
+security: []
+components:
+  securitySchemes:
+    admin:
+      type: http
+      scheme: basic
+      description: User `admin`, the admin password. Only enforced when one is set.
+  parameters:
+    XPM:
+      name: X-PM
+      in: header
+      required: true
+      description: Any value. Required on every POST (CSRF protection).
+      schema: { type: string, example: "1" }
+  responses:
+    Ok:
+      description: Done
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Ok" }
+    Forbidden:
+      description: Wrong Host header or missing `X-PM` header
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Admin password required (basic auth, user `admin`)
+    Locked:
+      description: Too many wrong passwords from this address; retry after the `Retry-After` seconds
+  schemas:
+    Ok:
+      type: object
+      properties:
+        ok: { type: boolean, example: true }
+    Error:
+      type: object
+      properties:
+        ok: { type: boolean, example: false }
+        error: { type: string }
+    Rule:
+      type: object
+      description: One alert rule (max 12). See README "Alert rules".
+      properties:
+        id: { type: integer, description: "Stable id 1-255; assigned when missing" }
+        en: { type: boolean, default: true }
+        name: { type: string, maxLength: 31 }
+        type:
+          type: string
+          enum: [rate, level, temp, hum]
+          description: "rate: mbar/hr over a window; level: sea-level pressure (mbar); temp: °C; hum: %RH"
+        dir:
+          type: string
+          enum: [fall, rise, either, below, above]
+          description: "rate: fall / rise / either; level, temp, hum: below / above"
+        thr: { type: number, description: "Threshold: mbar/hr (rate, positive), mbar, °C or %" }
+        win: { type: integer, minimum: 10, maximum: 360, description: "Rate window, minutes" }
+        hold: { type: integer, minimum: 0, maximum: 720, description: "Condition must last this many minutes before alerting (0 = at once)" }
+        cool: { type: integer, minimum: 0, maximum: 1440, description: "Minimum minutes between alerts" }
+        rep: { type: integer, minimum: 0, maximum: 1440, description: "Reminder interval while active (0 = off)" }
+        clr: { type: integer, minimum: 10, maximum: 100, description: "Rate: clears below this % of the threshold" }
+        hyst: { type: number, description: "Level rules: clears this far back past the threshold" }
+        nclr: { type: boolean, description: "Send a message when it clears" }
+        pri: { type: integer, minimum: 1, maximum: 5, description: "ntfy priority" }
+        led: { type: boolean, description: "Show on the status LED" }
+        to:
+          type: array
+          items: { type: string, enum: [ntfy, ha, discord, webhook] }
+    Config:
+      type: object
+      description: |
+        Settings. POST only the keys to change. Secrets (`adminPass`, `wpass`, `apPass`, `ntfyToken`,
+        `mqttPass`, `discUrl`) read back as "" with a `_has` map; posting "" keeps the saved value,
+        "-" clears it. Wi-Fi or sensor changes reboot the device.
+      properties:
+        name: { type: string, description: Device name }
+        adminPass: { type: string, description: "Admin password (optional)" }
+        ssid: { type: string }
+        wpass: { type: string }
+        apPass: { type: string, description: "Setup network password, 8-63 characters; \"-\" resets to the default" }
+        tz: { type: string, description: "POSIX TZ string" }
+        ntp: { type: string, description: "NTP server" }
+        sensor: { type: string, description: "auto, bme280, aht20bmp280, bmp280" }
+        alt: { type: number, description: "Altitude in metres, for sea-level pressure" }
+        altAuto: { type: boolean, description: "Set altitude from the looked-up location" }
+        geo: { type: boolean, description: "Wi-Fi location lookup (BeaconDB) and Open-Meteo comparison" }
+        tOff: { type: number, description: "Temperature offset, °C" }
+        hOff: { type: number, description: "Humidity offset, %" }
+        tempF: { type: boolean, description: "Show Fahrenheit first" }
+        window: { type: integer, description: "Dashboard / HA rate window, minutes" }
+        retention: { type: integer, description: "Days of history kept on flash" }
+        flushMin: { type: integer, minimum: 1, maximum: 60, description: "History RAM to flash interval, minutes" }
+        sumOn: { type: boolean, description: "Daily summary message" }
+        sumHour: { type: integer, minimum: 0, maximum: 23, description: "Local hour of the daily summary" }
+        hideNet: { type: boolean, description: "No IP / RSSI in notification text" }
+        ntfyEn: { type: boolean }
+        ntfyServer: { type: string, example: "https://ntfy.sh" }
+        ntfyTopic: { type: string }
+        ntfyToken: { type: string }
+        ntfySys: { type: boolean, description: "Device system messages (startup, update, sensor) on/off" }
+        ntfySysTopic: { type: string, description: "Topic for system messages; empty = the alert topic" }
+        mqttEn: { type: boolean }
+        mqttHost: { type: string }
+        mqttPort: { type: integer }
+        mqttUser: { type: string }
+        mqttPass: { type: string }
+        mqttPrefix: { type: string, description: "HA discovery prefix", example: homeassistant }
+        mqttBase: { type: string, description: "State topic base; empty = barobuddy/<id>" }
+        discEn: { type: boolean }
+        discUrl: { type: string, description: "Discord webhook URL" }
+        hookEn: { type: boolean }
+        hookUrl: { type: string }
+        ledMode: { type: integer }
+        ledPin: { type: integer }
+        ledRgb: { type: boolean }
+        ledBri: { type: integer }
+        ledBeat: { type: boolean }
+        ledNear: { type: integer }
+        ledQs: { type: integer }
+        ledQe: { type: integer }
+        ledQa: { type: boolean }
+        rules:
+          type: array
+          maxItems: 12
+          items: { $ref: "#/components/schemas/Rule" }
+paths:
+  /api/status:
+    get:
+      summary: Live readings, rate, alerts, device info
+      description: >
+        Includes `pressure`, `seaLevel`, `tempC`, `humidity`, `rate` (mbar/hr over `window`),
+        `tend3h` (3-hour change, mbar), `rules` (per-rule value, `active`, `pending` = waiting out the
+        hold time), `geo` (location, and `wx` = Open-Meteo's current model pressure there), uptime,
+        firmware, Wi-Fi, MQTT and notifier status.
+      responses:
+        "200": { description: Status object, content: { application/json: { schema: { type: object } } } }
+  /api/history:
+    get:
+      summary: Chart data
+      parameters:
+        - { name: hours, in: query, schema: { type: integer, default: 24, maximum: 744 } }
+      responses:
+        "200":
+          description: 'Bucket-averaged, up to 600 points: {"t":[epoch..],"p":[..],"tc":[..],"rh":[..]}'
+          content: { application/json: { schema: { type: object } } }
+  /api/export.csv:
+    get:
+      summary: 1-minute history as CSV (streamed)
+      parameters:
+        - { name: days, in: query, schema: { type: integer, default: 30, minimum: 1, maximum: 365 } }
+      responses:
+        "200":
+          description: "epoch, time_utc, time_local, pressure_mbar, sea_level_mbar, temperature_c, temperature_f, humidity_pct"
+          content: { text/csv: { schema: { type: string } } }
+  /api/peers:
+    get:
+      summary: Other Barometric Buddies heard on this network
+      description: >
+        Units broadcast a heartbeat on UDP port 42424 every 30 s. `units[0]` is this unit
+        (`self: true`); peers are `online` while heard in the last 90 s and dropped after 10 min.
+      responses:
+        "200": { description: '{"units":[{id,name,host,ip,fw,online,self,age,p,sl,t,h,rate,alert}]}', content: { application/json: { schema: { type: object } } } }
+  /api/config:
+    get:
+      summary: Settings (secrets masked)
+      security: [ { admin: [] } ]
+      responses:
+        "200": { description: Settings, content: { application/json: { schema: { $ref: "#/components/schemas/Config" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/Locked" }
+    post:
+      summary: Change settings (send only the keys to change)
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Config" } } }
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "400": { description: Invalid JSON }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/scan:
+    get:
+      summary: Wi-Fi networks from the last scan
+      security: [ { admin: [] } ]
+      parameters:
+        - { name: start, in: query, description: "Any value: start a new scan", schema: { type: string } }
+      responses:
+        "200": { description: Networks and scan state, content: { application/json: { schema: { type: object } } } }
+  /api/test:
+    post:
+      summary: Test notification to every enabled destination
+      security: [ { admin: [] } ]
+      parameters:
+        - { $ref: "#/components/parameters/XPM" }
+        - { name: urgent, in: query, description: "Any value: priority 5 test (checks Do Not Disturb override)", schema: { type: string } }
+      responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /api/geo:
+    post:
+      summary: Look up the location now
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /api/files:
+    get:
+      summary: Files on flash
+      security: [ { admin: [] } ]
+      responses:
+        "200": { description: '{"files":[{path,size}],"used":..,"total":..,"secrets":bool}', content: { application/json: { schema: { type: object } } } }
+  /api/file:
+    get:
+      summary: Download a file
+      description: >
+        `/config.json` is generated from the live settings and contains passwords and tokens only
+        when an admin password is set. History files `/h/<day>.bin` are 16-byte records
+        (uint32 epoch, float pressure, float °C, float %RH).
+      security: [ { admin: [] } ]
+      parameters:
+        - { name: path, in: query, required: true, schema: { type: string, example: /config.json } }
+      responses:
+        "200": { description: File contents }
+        "404": { description: No such file }
+  /api/file/delete:
+    post:
+      summary: Delete a history day file (only /h/*.bin)
+      security: [ { admin: [] } ]
+      parameters:
+        - { $ref: "#/components/parameters/XPM" }
+        - { name: path, in: query, required: true, schema: { type: string, example: /h/20438.bin } }
+      responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /api/reboot:
+    post:
+      summary: Reboot
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /api/clear-history:
+    post:
+      summary: Erase all history (RAM and flash)
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /api/factory-reset:
+    post:
+      summary: Erase settings, history and location, then reboot into setup mode
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /update:
+    post:
+      summary: Firmware update (firmware.bin for this board)
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                firmware: { type: string, format: binary }
+      responses:
+        "200": { description: "Flashed; the device reboots" }
+        "400": { description: Image is for a different board }
+        "500": { description: Update failed }
+  /api/docs:
+    get:
+      summary: This documentation (Swagger UI)
+      responses: { "200": { description: HTML page } }
+  /api/openapi.yaml:
+    get:
+      summary: This OpenAPI description
+      responses: { "200": { description: YAML } }
