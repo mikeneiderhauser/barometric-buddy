@@ -79,6 +79,7 @@ void checkTask(void*) {
     http.useHTTP10(true);  // no chunked encoding, so the JSON can be parsed from the stream
     http.setTimeout(15000);
     http.setUserAgent("BarometricBuddy/" FW_VERSION);
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);  // a renamed or moved repo answers 301
     http.begin(client, API_URL);
     http.addHeader("Accept", "application/vnd.github+json");
     code = http.GET();

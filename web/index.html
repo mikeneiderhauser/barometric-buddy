@@ -72,7 +72,6 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <div class="card chartcard hidden" id="peercard"><b>Other Barometric Buddies on this network</b>
  <table id="peertable" style="margin-top:6px"></table></div>
 <p class="sub"><span id="updated"></span> &middot; <a href="/api/docs" target="_blank">API docs</a></p>
-<p class="sub" id="dashfoot" style="text-align:center;margin-top:10px"></p>
 </section>
 
 <section id="tab-rules" class="hidden">
@@ -226,6 +225,7 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <p class="sub">You can also factory reset by holding the BOOT button for 6 seconds while it's running.</p></div>
 </section>
 </main>
+<footer class="sub" style="text-align:center;margin:10px 0 20px"><span id="dashfoot"></span><span id="ghlink" class="hidden"> &middot; <a target="_blank" rel="noopener">GitHub</a></span></footer>
 <script>
 const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
 let hours=24,tempF=false,status=null,hist=null,cfgLoaded=false;
@@ -249,6 +249,7 @@ async function loadStatus(){try{status=await api('/api/status');}catch(e){$('#up
  const s=status;const pn='Barometric Buddy';document.title=s.name==pn?pn:s.name+' · '+pn;$('#devname').textContent=s.name;$('#brand').textContent=s.name==pn?'':pn;
  $('#apbanner').classList.toggle('hidden',!s.ap);simShow(s.sim||{});updShow(s.upd||{});
  $('#pressure').textContent=fmt(s.pressure,1)+' mbar';{const up=s.uptime||0,ut=(up>=86400?Math.floor(up/86400)+'d ':'')+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
+ if(s.upd&&s.upd.repo){$('#ghlink a').href='https://github.com/'+s.upd.repo;$('#ghlink').classList.remove('hidden')}
  $('#dashfoot').textContent=(s.name||'Barometric Buddy')+' · firmware '+s.fw+' · up '+ut+' · '+s.time;}
  $('#sealevel').textContent=s.seaLevel!=null&&s.seaLevel!=s.pressure?'Sea level '+fmt(s.seaLevel,1)+' mbar':(s.sensorOk?'':(s.sensorWarn||'Sensor not responding'));
  const r=$('#rate');

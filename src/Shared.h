@@ -27,7 +27,7 @@
 #endif
 // GitHub repository the update check reads releases from (owner/name)
 #ifndef UPDATE_REPO
-#define UPDATE_REPO "mikeneiderhauser/barometirc-buddy"
+#define UPDATE_REPO "mikeneiderhauser/barometric-buddy"
 #endif
 // Product name (UI, setup network, default device name, MQTT / Home Assistant ids)
 #define PRODUCT_NAME "Barometric Buddy"

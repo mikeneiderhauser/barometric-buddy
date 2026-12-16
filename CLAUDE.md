@@ -154,8 +154,9 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
 2. **Multiple units on one LAN**: peers list done (2026-12-16, `Peers.*`). Still optional: dedupe
    alerts (lowest online device id sends a combined alert, others suppress while it's alive), like
    net2rf-led's lowest-id election.
-3. GitHub: remote `origin` = github.com/mikeneiderhauser/barometirc-buddy (repo name as created, with the
-   typo; `UPDATE_REPO` in `src/Shared.h` must match). The repo uses **SHA-256 object IDs** (created that way on GitHub;
+3. GitHub: remote `origin` = github.com/mikeneiderhauser/barometric-buddy (renamed 2026-12-16
+   from the misspelled `barometirc-buddy`; GitHub redirects the old name, and the update check follows
+   redirects). `UPDATE_REPO` in `src/Shared.h` must match. The repo uses **SHA-256 object IDs** (created that way on GitHub;
    the local repo was converted 2026-12-16), so `actions/checkout` doesn't work: the workflow checks out
    with plain git (`git init --object-format=sha256` + fetch). Older git clients and some tools can't
    clone it. `.github/workflows/build.yml`: native unit tests, both
