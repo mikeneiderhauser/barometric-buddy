@@ -12,7 +12,7 @@
 #include "Version.h"
 
 #ifdef UPDATE_PINNED_CA
-#include "update_ca.h"  // a few pinned roots: the full bundle doesn't fit the classic ESP32's app slot
+#include "update_ca.h"  // a few pinned roots, for a board without room for the full bundle (opt-in)
 #else
 // The IDF's CA bundle (Mozilla roots), linked into the Arduino core's mbedtls
 extern const uint8_t x509_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");

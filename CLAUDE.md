@@ -17,7 +17,7 @@ this file free of personal details: no addresses, MACs, IPs, names of people or 
 
 - Compiles cleanly (`-Wall -Wextra`, no warnings in `src/`) against the registry versions (AsyncTCP 3.6.1,
   ESPAsyncWebServer 3.12.1, ArduinoJson 7.4.3, PubSubClient 2.8, BME280 lib 2.3.0). S3: ~49% of the 3 MB
-  app slot. `esp32dev`: 96.8% of its 1.5 MB slot (~49 KB free), so new features hit that limit first.
+  app slot. `esp32dev`: 86% of its 1.75 MB slot (~245 KB free), so new features hit that limit first.
 - Running on an ESP32-S3 N16R8 test board with a BME280. An N8R2 would boot-loop with the OPI PSRAM
   setting (README "Other boards" has the changes).
 
@@ -46,7 +46,7 @@ this file free of personal details: no addresses, MACs, IPs, names of people or 
 
 - **Framework decision (2026-12-16): stay on Arduino** (3.x on IDF 5.x). Use IDF APIs directly where they're
   better (esp-mqtt, cert bundle, NVS). Only consider `framework = arduino, espidf` for a concrete need such as
-  OTA rollback or the classic ESP32 not fitting 1.5 MB.
+  OTA rollback or the classic ESP32 not fitting its 1.75 MB slot.
 - Machine-specific build settings (environment variables, serial port) are in CLAUDE.local.md.
 
 ```
@@ -61,7 +61,7 @@ Targets (`platformio.ini`; shared settings in `[env]` / `[common]`):
 - `esp32s3-n16r8`: main target, the only one in `default_envs`.
 - Board settings live in `[s3]` / `[classic]` (envs use `extends`).
 - `esp32dev`: classic ESP32 devkit (the old ESPHome unit's board), 4 MB flash, no PSRAM, I2C on GPIO 21/22,
-  `partitions_4mb.csv`. CI builds it on every push. 96.8% of the 1.5 MB app slot; never flashed to a board.
+  `partitions_4mb.csv`. CI builds it on every push. 86% of the 1.75 MB app slot; never flashed to a board.
 - Per-board build flags: `I2C_SDA_PIN`, `I2C_SCL_PIN`, `BOARD_MODEL` (HA device model), `FW_ENV`
   (shown in the UI). OTA rejects an image whose header chip id doesn't match the running chip.
 
@@ -102,7 +102,9 @@ conventions and reference implementations:
 | `web/index.html` | single-page UI, tabs: Dashboard; Rules; Connections (test button, ntfy, HA, Discord, webhook); System (status, Wi-Fi with scan list, Device, Status LED, CSV export, OTA, maintenance). Settings are three `form.cfg` forms, each POSTs only its own keys |
 
 Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS labelled `spiffs`;
-`partitions_4mb.csv` (classic ESP32) 2 × 1.5 MB app + 896 KB LittleFS.
+`partitions_4mb.csv` (classic ESP32) 2 × 1.75 MB app + 384 KB LittleFS (grown 2026-12-16 from 1.5 MB slots,
+which the firmware had filled to 96.8%; OTA kept on purpose so remote units stay updatable). Changing a
+partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can't change it.
 
 ### Concurrency rules
 - Async web handlers run in the AsyncTCP task; the main loop does sampling, MQTT and flushing; Notify has its own task.
@@ -159,9 +161,9 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
 5. **Firmware update check**: done 2026-12-16 (`FwUpdate.*`, `Version.h`, `test/test_version`). Daily
    (`cfg.updCheck`, key `updChk`) GET `api.github.com/repos/UPDATE_REPO/releases/latest`; newer tag →
    one ntfy/HA system message per release (NVS `pm/updSeen`) + dashboard banner; Install button →
-   `/api/update/install` streams `barobuddy-<FW_ENV>.bin` into `Update`. TLS verified: IDF CA bundle
-   (`x509_crt_bundle`, ~69 KB) on S3, pinned roots `src/update_ca.h` on classic (`-DUPDATE_PINNED_CA`,
-   bundle doesn't fit). Untagged builds never offer updates. Install path not tested yet (needs a release).
+   `/api/update/install` streams `barobuddy-<FW_ENV>.bin` into `Update`. TLS verified against the IDF CA bundle
+   (`x509_crt_bundle`, ~69 KB) on both boards; `-DUPDATE_PINNED_CA` switches to the pinned roots in
+   `src/update_ca.h` (opt-in, for a board short of flash; regenerate from certifi if GitHub changes CA). Untagged builds never offer updates. Install path not tested yet (needs a release).
 6. Ideas from net2rf-led: boot/reset history list, crash backtrace (`/api/crash`), heap/task stack view.
    (API docs and login lockout done 2026-12-16.) Also from the idea list, not chosen yet: OTA rollback,
    heartbeat/"still alive" message, notification quiet hours.

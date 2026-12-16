@@ -1,6 +1,6 @@
 #pragma once
-// Root CAs for the firmware update check on boards without room for the full CA bundle (classic
-// ESP32, UPDATE_PINNED_CA). From certifi 2026.11.20 (Mozilla roots). GitHub (2026-12): api.github.com and
+// Root CAs for the firmware update check when built with -DUPDATE_PINNED_CA, for a board without room
+// for the full CA bundle (~69 KB). No env uses it by default. From certifi 2026.11.20 (Mozilla roots). GitHub (2026-12): api.github.com and
 // github.com chain to USERTrust ECC / Sectigo E46; release downloads (release-assets.githubusercontent.com)
 // to ISRG Root X1 (Let's Encrypt). The others are spares in case GitHub changes CA. Regenerate with certifi
 // if update checks start failing with certificate errors.

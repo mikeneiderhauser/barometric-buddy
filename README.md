@@ -48,8 +48,8 @@ folder. The device refuses an image built for the other chip.
 GitHub for the latest release of this repository. When it's newer than the running firmware, the unit sends
 one *Update available* system message per release and shows a banner; **Install** under System → Firmware
 update downloads `barobuddy-<env>.bin` from the release and restarts. Nothing installs by itself. The
-download is checked against trusted root certificates (the ESP-IDF bundle on the S3; a few pinned roots in
-`src/update_ca.h` on the classic ESP32, where the bundle doesn't fit). A build without a version tag
+download is checked against trusted root certificates (the ESP-IDF CA bundle; building with
+`-DUPDATE_PINNED_CA` uses a few pinned roots from `src/update_ca.h` instead, for a board short of flash). A build without a version tag
 (`git describe` gives only a hash) never offers an update. Fork? Set `-DUPDATE_REPO='"owner/name"'`.
 
 The tooling follows net2rf-led: `tools/version.py` (version from `git describe`), `tools/embed_ui.py`
@@ -333,8 +333,9 @@ The default run changes nothing on the device. Set `BAROBUDDY_HOST` to leave out
 - **N8R2** (8 MB flash, 2 MB quad PSRAM): set `board_build.arduino.memory_type = qio_qspi`,
   `board_upload.flash_size = 8MB`, and use an 8 MB partition table (e.g. two 3 MB app slots + ~1.9 MB LittleFS).
 - **Classic ESP32 (WROOM-32 / devkit)**: use the `esp32dev` environment. It assumes 4 MB flash
-  (`partitions_4mb.csv`: two 1.5 MB app slots + 896 KB LittleFS, roughly 5 weeks of history; the oldest
-  days are pruned when flash is 90% full) and keeps 24 h of history in RAM instead of 48 h.
+  (`partitions_4mb.csv`: two 1.75 MB app slots for OTA + 384 KB LittleFS, about 90 days of history; the
+  oldest days are pruned when flash is 90% full) and keeps 24 h of history in RAM instead of 48 h. The
+  firmware uses ~86% of an app slot. Flash a new classic unit over USB with `firmware.factory.bin`.
 
 ## Files
 

@@ -6,7 +6,7 @@
 // UPDATE_REPO, compares its tag with FW_VERSION (Version.h) and, for a newer one, sends one system
 // message per release and shows it in the UI. Installing is a button: the unit downloads
 // barobuddy-<FW_ENV>.bin from the release over HTTPS (server checked against the IDF CA bundle, or
-// pinned roots in update_ca.h on the classic ESP32: UPDATE_PINNED_CA)
+// pinned roots in update_ca.h with -DUPDATE_PINNED_CA)
 // and restarts. Network work runs in a short-lived task.
 namespace FwUpdate {
 void begin();
