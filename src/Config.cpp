@@ -298,6 +298,7 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   doc["alt"] = cfg.altitudeM;
   doc["altAuto"] = cfg.altAuto;
   doc["geo"] = cfg.geo;
+  doc["updChk"] = cfg.updCheck;
   doc["tOff"] = cfg.tempOffset;
   doc["hOff"] = cfg.humOffset;
   doc["sensor"] = cfg.sensorType;
@@ -374,6 +375,7 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
   if (!getBool(o, "altAuto", cfg.altAuto) && loading && cfg.altitudeM != 0)
     cfg.altAuto = false;  // config from before this setting: keep an altitude that was typed in
   getBool(o, "geo", cfg.geo);
+  getBool(o, "updChk", cfg.updCheck);
   getNum(o, "tOff", cfg.tempOffset);
   getNum(o, "hOff", cfg.humOffset);
   // sensor type is applied at boot, so a change reboots (reported via wifiChanged)

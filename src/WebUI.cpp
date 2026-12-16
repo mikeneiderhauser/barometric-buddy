@@ -13,6 +13,7 @@
 
 #include "AlertEngine.h"
 #include "Config.h"
+#include "FwUpdate.h"
 #include "Geo.h"
 #include "History.h"
 #include "Led.h"
@@ -29,6 +30,7 @@ AsyncWebServer server(80);
 bool uploadAuthorized = false;
 bool uploadForbidden = false;
 bool uploadWrongChip = false;  // image built for another chip (e.g. S3 firmware on a classic ESP32)
+bool uploadBusy = false;       // an install from GitHub is running
 
 // The app image header (esp_image_header_t) holds the target chip id at bytes 12-13.
 // Rejecting a mismatch keeps an S3 build from being flashed onto a classic ESP32 unit and vice versa.
@@ -209,6 +211,7 @@ void handleStatus(AsyncWebServerRequest* r) {
   d["tempF"] = cfg.tempF;
   d["alt"] = cfg.altitudeM;
   Geo::statusJson(d["geo"].to<JsonObject>());
+  FwUpdate::statusJson(d["upd"].to<JsonObject>());
   d["rateValid"] = live.rateValid;
   if (live.rateValid) putNum(d, "rate", live.rate, 3);
   else d["rate"] = nullptr;
@@ -619,6 +622,26 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
     sendOk(r);
   });
 
+  server.on("/api/update/check", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!guard(r, true)) return;
+    FwUpdate::requestCheck();
+    sendOk(r);
+  });
+  server.on("/api/update/install", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!guard(r, true)) return;
+    String err;
+    if (Update.isRunning()) err = "a firmware upload is in progress";
+    else if (!FwUpdate::requestInstall(err)) {}
+    if (err.length()) {
+      JsonDocument d;
+      d["ok"] = false;
+      d["error"] = err;
+      sendJson(r, d, 409);
+      return;
+    }
+    sendOk(r);
+  });
+
   server.on("/api/reboot", HTTP_POST, [](AsyncWebServerRequest* r) {
     if (!guard(r, true)) return;
     g_requestReboot = true;
@@ -653,6 +676,10 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
           else r->requestAuthentication();
           return;
         }
+        if (uploadBusy) {
+          r->send(409, "application/json", "{\"ok\":false,\"error\":\"an update from GitHub is installing\"}");
+          return;
+        }
         if (uploadWrongChip) {
           r->send(400, "application/json",
                   "{\"ok\":false,\"error\":\"firmware is for a different board (expected " FW_ENV ")\"}");
@@ -670,6 +697,8 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
           String pass = adminPass();
           uploadAuthorized = !uploadForbidden && (pass.isEmpty() || (!lockedFor(r) && passwordOk(r, pass)));
           if (!uploadAuthorized) return;
+          uploadBusy = FwUpdate::installing();
+          if (uploadBusy) return;
           if (Update.isRunning()) {
             Update.abort();  // an earlier upload was cut off; start over
             Serial.println("[ota] aborted an unfinished update");
@@ -688,7 +717,7 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
           }
           if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) Update.printError(Serial);
         }
-        if (!uploadAuthorized || uploadWrongChip) return;
+        if (!uploadAuthorized || uploadBusy || uploadWrongChip) return;
         g_otaLastMs = millis();  // status LED shows the update in progress
         if (len && Update.write(data, len) != len) Update.printError(Serial);
         if (final) {

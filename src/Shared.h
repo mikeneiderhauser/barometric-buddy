@@ -25,6 +25,10 @@
 #ifndef DEFAULT_AP_PASS
 #define DEFAULT_AP_PASS "barobuddy"
 #endif
+// GitHub repository the update check reads releases from (owner/name)
+#ifndef UPDATE_REPO
+#define UPDATE_REPO "mikeneiderhauser/barometirc-buddy"
+#endif
 // Product name (UI, setup network, default device name, MQTT / Home Assistant ids)
 #define PRODUCT_NAME "Barometric Buddy"
 #define MQTT_PREFIX "barobuddy"     // topics barobuddy/<id>/..., HA ids barobuddy_<id>_...

@@ -81,6 +81,8 @@ def read_only(d):
     check("status: clock synced", s.get("timeValid") is True)
     check("status: rules listed", isinstance(s.get("rules"), list) and len(s["rules"]) > 0)
     check("status: no simulation running", not s.get("sim", {}).get("on"), str(s.get("sim")))
+    u = s.get("upd", {})
+    check("status: update check state", "status" in u and "newer" in u and u.get("repo"), str(u))
 
     h = d.json("/api/history?hours=6")
     n = len(h.get("t", []))
@@ -108,7 +110,7 @@ def read_only(d):
     if r.getheader("Content-Encoding") == "gzip":
         import gzip
         body = gzip.decompress(body)
-    check("openapi.yaml", r.status == 200 and body.startswith(b"openapi:") and b"/api/sim" in body)
+    check("openapi.yaml", r.status == 200 and body.startswith(b"openapi:") and b"/api/sim" in body and b"/api/update/install" in body)
 
     if s.get("authRequired") and not d.password:
         skip("config: secrets masked", "admin password set; pass --auth")
@@ -138,6 +140,11 @@ def guards(d, s):
     check("sim too long -> 400", status == 400, f"HTTP {status}")
     s = d.json("/api/status")
     check("still no simulation running", not s.get("sim", {}).get("on"))
+    status, _, _ = d.post("/api/update/install", xpm=False)
+    check("POST without X-PM (update install) -> 403", status == 403, f"HTTP {status}")
+    if not s.get("upd", {}).get("newer"):
+        status, _, _ = d.post("/api/update/install")
+        check("update install with nothing newer -> 409", status == 409, f"HTTP {status}")
 
 
 def simulation(d, s):

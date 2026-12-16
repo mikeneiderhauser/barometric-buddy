@@ -18,6 +18,7 @@
 #include "AlertEngine.h"
 #include "Calc.h"
 #include "Config.h"
+#include "FwUpdate.h"
 #include "Geo.h"
 #include "History.h"
 #include "Led.h"
@@ -303,6 +304,7 @@ void setup() {
   MqttHA::begin();
   Net::begin();
   Geo::begin();
+  FwUpdate::begin();
   Peers::begin();
   WebUI::begin();
 
@@ -331,6 +333,7 @@ void loop() {
   Net::loop();
   MqttHA::loop();
   Geo::loop();
+  FwUpdate::loop();
   Peers::loop();
   AlertEngine::loop();
   checkBootButton();

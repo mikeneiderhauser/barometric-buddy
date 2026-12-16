@@ -53,6 +53,7 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
 <main>
 <div id="simbanner" class="banner hidden" style="background:#c92a2a"><b>SIMULATION</b> <span id="simtext"></span>
  <button type="button" class="btn sec" id="simstop2" style="margin-left:8px;padding:2px 10px">Stop</button></div>
+<div id="updbanner" class="banner hidden">Firmware <b id="updver"></b> is available. <a href="#" id="updgo">Install it under System</a></div>
 <div id="apbanner" class="banner hidden">Setup mode: enter your Wi-Fi under System → Wi-Fi and save. The device will reboot and join your network.</div>
 
 <section id="tab-dash">
@@ -161,6 +162,8 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="row"><label>Altitude (m)</label><input type="number" step="1" name="alt"></div>
  <div class="row"><label>Set altitude from location</label><input type="checkbox" name="altAuto"></div>
  <div class="row"><label>Look up location from Wi-Fi</label><input type="checkbox" name="geo"></div>
+ <div class="row"><label>Check for firmware updates</label><input type="checkbox" name="updChk"></div>
+ <div class="hint">Once a day the device asks GitHub for the latest release and sends one system message when there's a newer one. Nothing installs until you press Install under Firmware update.</div>
  <div class="hint">The device sends the nearby Wi-Fi access points' hardware addresses (not names) to <a href="https://beacondb.net" target="_blank" rel="noopener">BeaconDB</a>, a free open location service, after it connects and then weekly. The location's ground elevation comes from Open-Meteo and fills in the altitude while "Set altitude from location" is on (turn it off to type your own). The location is shown under System only; it isn't sent in notifications.</div>
  <div class="hint">Only used for the sea-level pressure display. Alerts use the measured rate, which altitude doesn't affect.</div>
  <div class="row"><label>Sensor type</label><select name="sensor"><option value="auto">Auto-detect</option><option value="bme280">BME280</option><option value="aht20_bmp280">AHT20 + BMP280 combo board</option><option value="bmp280">BMP280 only (no humidity)</option></select></div>
@@ -213,7 +216,10 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="actions" style="margin-top:8px"><button type="button" class="btn" id="simstart">Start / update</button>
  <button type="button" class="btn sec" id="simstop">Stop</button><span class="sub" id="simmsg" style="margin-left:8px"></span></div>
 </div>
-<div class="card" style="margin-top:12px"><b>Firmware update</b><p class="sub">Upload <code>.pio/build/<span id="fwenv">esp32s3-n16r8</span>/firmware.bin</code> (the build for this board)</p>
+<div class="card" style="margin-top:12px"><b>Firmware update</b>
+ <p class="sub" id="updtext">Checking GitHub releases...</p>
+ <div class="actions"><button class="btn sec" id="updcheck">Check for updates</button><button class="btn" id="updinstall" style="display:none">Install</button><a class="btn sec" id="updnotes" target="_blank" rel="noopener" style="display:none">Release notes</a><span class="msg" id="updmsg"></span></div>
+ <p class="sub">Or upload <code>.pio/build/<span id="fwenv">esp32s3-n16r8</span>/firmware.bin</code> (the build for this board)</p>
  <div class="actions"><input type="file" id="fw" accept=".bin"><button class="btn" id="fwbtn">Upload</button><span class="msg" id="fwmsg"></span></div></div>
 <div class="card" style="margin-top:12px"><b>Maintenance</b><p></p>
  <div class="actions"><button class="btn sec" id="rebootbtn">Reboot</button><button class="btn sec" id="clearbtn">Clear history</button><button class="btn danger" id="resetbtn">Factory reset</button><span class="msg" id="maintmsg"></span></div>
@@ -241,7 +247,7 @@ async function api(path,opts){opts=opts||{};if(opts.method&&opts.method!='GET')o
 
 async function loadStatus(){try{status=await api('/api/status');}catch(e){$('#updated').textContent='Offline: '+e.message;return}
  const s=status;const pn='Barometric Buddy';document.title=s.name==pn?pn:s.name+' · '+pn;$('#devname').textContent=s.name;$('#brand').textContent=s.name==pn?'':pn;
- $('#apbanner').classList.toggle('hidden',!s.ap);simShow(s.sim||{});
+ $('#apbanner').classList.toggle('hidden',!s.ap);simShow(s.sim||{});updShow(s.upd||{});
  $('#pressure').textContent=fmt(s.pressure,1)+' mbar';{const up=s.uptime||0,ut=(up>=86400?Math.floor(up/86400)+'d ':'')+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
  $('#dashfoot').textContent=(s.name||'Barometric Buddy')+' · firmware '+s.fw+' · up '+ut+' · '+s.time;}
  $('#sealevel').textContent=s.seaLevel!=null&&s.seaLevel!=s.pressure?'Sea level '+fmt(s.seaLevel,1)+' mbar':(s.sensorOk?'':(s.sensorWarn||'Sensor not responding'));
@@ -407,6 +413,23 @@ async function loadPeers(){try{const d=await api('/api/peers'),ps=d.units.filter
   '<tr'+(u.online?'':' style="opacity:.55"')+'><td><a href="http://'+esc(u.ip)+'/" title="'+esc(u.host+' \u00b7 '+u.fw)+'">'+esc(u.name||u.id)+'</a></td><td>'+fmt(u.p,1)+'</td><td>'+(u.rate!=null?signed(u.rate,2):'--')+'</td><td>'+(u.t!=null?(tempF?fmt(u.t*9/5+32,1)+' \u00b0F':fmt(u.t,1)+' \u00b0C'):'--')+'</td><td>'+esc(u.alert||'')+'</td><td>'+ago(u.age)+'</td></tr>').join('');
 }catch(e){}}
 loadPeers();setInterval(loadPeers,30000);
+// Firmware update check (GET status .upd, POST /api/update/check and /api/update/install)
+let updPoll=null,updReload=0;
+function updShow(u){const nb=!!u.newer;$('#updbanner').classList.toggle('hidden',!nb||!!u.installing);if(u.latest)$('#updver').textContent=u.latest;
+ let t;if(u.installing)t='Installing '+u.latest+(u.progress!=null?' … '+u.progress+'%':'')+'. The device restarts when it\'s done; don\'t unplug it.';
+ else{t=u.latest?'Latest release: '+u.latest+(nb?' (newer than this unit\'s '+(status&&status.fw)+')':'')+'.':'';
+  t+=' Status: '+(u.status||'?')+(u.t?' ('+new Date(u.t*1000).toLocaleString()+')':'')+'.';if(!u.on)t+=' Daily check is off (System → Device).';}
+ $('#updtext').textContent=t.trim();
+ $('#updinstall').style.display=nb&&!u.installing?'':'none';$('#updinstall').textContent='Install '+(u.latest||'');
+ if(u.url){$('#updnotes').href=u.url;$('#updnotes').style.display=''}
+ $('#updcheck').disabled=!!u.busy;if(!u.busy&&$('#updmsg').textContent==='Checking...')$('#updmsg').textContent='';
+ if((u.busy||u.installing)&&!updPoll)updPoll=setInterval(loadStatus,2000);
+ if(!u.busy&&!u.installing&&updPoll){clearInterval(updPoll);updPoll=null}
+ if(u.status==='installed, restarting'&&!updReload){updReload=1;$('#updmsg').textContent='Restarting...';setTimeout(()=>location.reload(),20000)}}
+$('#updcheck').onclick=async()=>{await post('/api/update/check','#updmsg','Checking...');setTimeout(loadStatus,800)};
+$('#updinstall').onclick=async()=>{const u=status&&status.upd||{};if(!confirm('Install firmware '+u.latest+'? The device downloads it from GitHub and restarts, about a minute. Settings and history are kept.'))return;
+ await post('/api/update/install','#updmsg','Installing...');setTimeout(loadStatus,800)};
+$('#updgo').onclick=e=>{e.preventDefault();document.querySelector('nav [data-tab=system]').click()};
 // Rule simulation (POST /api/sim)
 function simShow(m){$('#simbanner').classList.toggle('hidden',!m.on);if(!m.on)return;
  const parts=[];if(m.pressure!=null)parts.push('sea-level '+m.pressure+' mbar');if(m.rate!=null)parts.push('rate '+signed(m.rate,2)+' mbar/hr');

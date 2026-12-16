@@ -14,7 +14,7 @@ README.md is the user-facing documentation: wiring, setup, HA, rule format, API.
 - Compiles cleanly (`-Wall -Wextra`, no warnings in `src/`). **First local build 2026-12-16** (S3 env)
   with status LED, CSV export and ntfy system messages: 1.387 MB flash (44% of the 3 MB slot), 16% RAM, against the registry versions
   (AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1, ArduinoJson 7.4.3, PubSubClient 2.8, BME280 lib 2.3.0) with
-  no API changes needed. `esp32dev` first compiled 2026-12-16: 95.2% of its 1.5 MB slot (~76 KB free),
+  no API changes needed. `esp32dev` compiles at 96.8% of its 1.5 MB slot (~49 KB free, with the update check),
   so new features hit that limit first.
 - **Flashed and booting on Mike's S3 (2026-12-16):** PSRAM ring, BME280 @0x76, LED driver, setup AP and
   Wi-Fi scan confirmed over serial. Not yet tested: joining Wi-Fi, NTP, history/rate, rules, each notifier,
@@ -76,7 +76,7 @@ Targets (`platformio.ini`; shared settings in `[env]` / `[common]`):
 - Board settings live in `[s3]` / `[classic]` (envs use `extends`).
 - `esp32dev`: classic ESP32 devkit (the old ESPHome unit's board), 4 MB flash, no PSRAM, I2C on GPIO 21/22,
   `partitions_4mb.csv`. **Don't build it unless Mike asks, or as part of pushing to GitHub** (CI should build
-  both envs then). Compiles (2026-12-16) at 95.2% of the 1.5 MB app slot; never flashed to a board.
+  both envs then). Compiles (2026-12-16) at 96.8% of the 1.5 MB app slot; never flashed to a board.
 - Per-board build flags: `I2C_SDA_PIN`, `I2C_SCL_PIN`, `BOARD_MODEL` (HA device model), `FW_ENV`
   (shown in the UI). OTA rejects an image whose header chip id doesn't match the running chip.
 
@@ -111,6 +111,7 @@ conventions and reference implementations:
 | `Net.*` | Wi-Fi scan runs in the main loop with cached results (`Net::requestScan`/`scanJson`); AP mode is always AP+STA so scanning doesn't switch modes. STA + fallback AP `BarometricBuddy-<id>` with captive DNS, mDNS `barobuddy-<id>.local`, NTP |
 | `WebUI.*` | ESPAsyncWebServer: `/`, `/api/*`, `/update` (OTA); basic auth user `admin` (optional, not enforced). `guard(r, changes)` on every settings/action endpoint: Host must be ours (DNS rebinding) and POSTs need the `X-PM` header (CSRF; the page's `api()` adds it). `/api/export.csv` and `/api/file` stream via `beginChunkedResponse` (fsMutex per chunk). File browser `/api/files`, `/api/file` (`/config.json` is generated, secrets only with an admin password), `/api/file/delete` (only `/h/*.bin`). `/api/history` capped at 31 days (AsyncTCP task watchdog) |
 | `Peers.*` | Other units on the LAN (after net2rf-led peers, simplified): JSON heartbeat broadcast on UDP 42424 every 30 s (hello on connect, answered at once) with live readings; online < 90 s, forgotten after 10 min, max 16; `/api/peers`. mDNS also advertises `_barobuddy._tcp` (TXT id, fw). No alert dedupe (yet) |
+| `FwUpdate.*` | Daily GitHub release check + one-click install (see open item 5); task like Geo |
 | `Geo.*` | Wi-Fi geolocation: after Wi-Fi + 20 s, weekly, or `/api/geo`. BSSIDs from `Net::geoAps` (scan cache, `_nomap` skipped) → BeaconDB (`considerIp:false`, then IP fallback on 404) → Open-Meteo elevation, in a short-lived task. Sets `cfg.altitudeM` when `cfg.altAuto` and accuracy ≤ 2 km (never from the IP fallback). Result kept in NVS `geo`. With any location (IP one too) it also fetches Open-Meteo current `pressure_msl` / `surface_pressure` every 30 min (`geo.wx` in status; dashboard shows the difference to the sensor's sea-level value) |
 | `Config.*` | `AppConfig` + alert rules, JSON in `/config.json` on LittleFS |
 | `web/index.html` | single-page UI, tabs: Dashboard; Rules; Connections (test button, ntfy, HA, Discord, webhook); System (status, Wi-Fi with scan list, Device, Status LED, CSV export, OTA, maintenance). Settings are three `form.cfg` forms, each POSTs only its own keys |
@@ -171,10 +172,12 @@ Partitions: `partitions.csv` (S3, 16 MB) 2 × 3 MB app (OTA) + ~9.9 MB LittleFS 
    `barobuddy-<env>.bin` / `.factory.bin` on `v*` tags. Not run yet as of 2026-12-16 (native test env
    untested anywhere).
 4. Web flasher page (like net2rf-led `flasher/`, ESP Web Tools manifest) for flashing units from a browser.
-5. **Firmware update check** once releases are on GitHub (Mike wants periodic checks). net2rf-led does it
-   in the browser (GitHub releases API → `POST /api/update/latest`, then the browser fetches the bin and
-   uploads it). A device-side daily check (HTTPS to the releases API, compare with `FW_VERSION`, ntfy
-   system message + dashboard banner) fits "units at other houses" better; installing stays a button.
+5. **Firmware update check**: done 2026-12-16 (`FwUpdate.*`, `Version.h`, `test/test_version`). Daily
+   (`cfg.updCheck`, key `updChk`) GET `api.github.com/repos/UPDATE_REPO/releases/latest`; newer tag →
+   one ntfy/HA system message per release (NVS `pm/updSeen`) + dashboard banner; Install button →
+   `/api/update/install` streams `barobuddy-<FW_ENV>.bin` into `Update`. TLS verified: IDF CA bundle
+   (`x509_crt_bundle`, ~69 KB) on S3, pinned roots `src/update_ca.h` on classic (`-DUPDATE_PINNED_CA`,
+   bundle doesn't fit). Untagged builds never offer updates. Install path not tested yet (needs a release).
 6. Ideas from net2rf-led: boot/reset history list, crash backtrace (`/api/crash`), heap/task stack view.
    (API docs and login lockout done 2026-12-16.) Also from the idea list, not chosen yet: OTA rollback,
    heartbeat/"still alive" message, notification quiet hours.

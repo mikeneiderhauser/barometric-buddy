@@ -100,6 +100,7 @@ components:
         alt: { type: number, description: "Altitude in metres, for sea-level pressure" }
         altAuto: { type: boolean, description: "Set altitude from the looked-up location" }
         geo: { type: boolean, description: "Wi-Fi location lookup (BeaconDB) and Open-Meteo comparison" }
+        updChk: { type: boolean, description: "Check GitHub daily for newer firmware (installing is a button)" }
         tOff: { type: number, description: "Temperature offset, °C" }
         hOff: { type: number, description: "Humidity offset, %" }
         tempF: { type: boolean, description: "Show Fahrenheit first" }
@@ -146,7 +147,8 @@ paths:
       description: >
         Includes `pressure`, `seaLevel`, `tempC`, `humidity`, `rate` (mbar/hr over `window`),
         `tend3h` (3-hour change, mbar), `rules` (per-rule value, `active`, `pending` = waiting out the
-        hold time), `geo` (location, and `wx` = Open-Meteo's current model pressure there), uptime,
+        hold time), `geo` (location, and `wx` = Open-Meteo's current model pressure there), `upd` (update check:
+        `status`, `latest`, `newer`, `url`, `t`, `busy`, `installing`, `progress`), uptime,
         firmware, Wi-Fi, MQTT and notifier status.
       responses:
         "200": { description: Status object, content: { application/json: { schema: { type: object } } } }
@@ -246,6 +248,24 @@ paths:
       security: [ { admin: [] } ]
       parameters: [ { $ref: "#/components/parameters/XPM" } ]
       responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /api/update/check:
+    post:
+      summary: Check GitHub for a newer firmware release now
+      description: The result shows in `/api/status` under `upd` a few seconds later.
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      responses: { "200": { $ref: "#/components/responses/Ok" } }
+  /api/update/install:
+    post:
+      summary: Install the newer release found by the check, then restart
+      description: >
+        Downloads `barobuddy-<env>.bin` from the release over HTTPS (server certificate checked) and
+        restarts. Progress shows in `/api/status` under `upd.progress`.
+      security: [ { admin: [] } ]
+      parameters: [ { $ref: "#/components/parameters/XPM" } ]
+      responses:
+        "200": { $ref: "#/components/responses/Ok" }
+        "409": { description: 'Nothing newer to install, or another update is running: {"ok":false,"error":".."}' }
   /api/files:
     get:
       summary: Files on flash

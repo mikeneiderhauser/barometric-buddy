@@ -45,6 +45,7 @@ struct AppConfig {
   float altitudeM = 0;                        // for sea-level pressure display
   bool altAuto = true;                        // set altitude from the Wi-Fi location's ground elevation
   bool geo = true;                            // look up location from nearby Wi-Fi (BeaconDB)
+  bool updCheck = true;                       // check GitHub daily for newer firmware (installing is a button)
   float tempOffset = 0;                       // °C, corrects self-heating
   float humOffset = 0;                        // %RH
   String sensorType = "auto";                 // auto | bme280 | aht20_bmp280 | bmp280

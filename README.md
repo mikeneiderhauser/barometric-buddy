@@ -44,12 +44,20 @@ which you can flash at 0x0 with any ESP flashing tool, e.g. `esptool.py write_fl
 After that, update over the web: System → Firmware update → `firmware.bin` from the same `<env>`
 folder. The device refuses an image built for the other chip.
 
+**Update check:** once a day (System → Device → *Check for firmware updates*, on by default) the unit asks
+GitHub for the latest release of this repository. When it's newer than the running firmware, the unit sends
+one *Update available* system message per release and shows a banner; **Install** under System → Firmware
+update downloads `barobuddy-<env>.bin` from the release and restarts. Nothing installs by itself. The
+download is checked against trusted root certificates (the ESP-IDF bundle on the S3; a few pinned roots in
+`src/update_ca.h` on the classic ESP32, where the bundle doesn't fit). A build without a version tag
+(`git describe` gives only a hash) never offers an update. Fork? Set `-DUPDATE_REPO='"owner/name"'`.
+
 The tooling follows net2rf-led: `tools/version.py` (version from `git describe`), `tools/embed_ui.py`
 (gzips `web/index.html` into `src/web_ui.h`, so edit the HTML file, not the header), `tools/merge_factory.py`.
 
 **Releases:** GitHub Actions (`.github/workflows/build.yml`) runs the unit tests and builds both boards on
 every push. Pushing a tag such as `v0.2.0` also creates a GitHub release with `barobuddy-<env>.bin` (web
-update) and `barobuddy-<env>.factory.bin` (first USB flash) for each board.
+update) and `barobuddy-<env>.factory.bin` (first USB flash) for each board; units pick it up in their next update check.
 
 
 ### Notifications start off
@@ -249,6 +257,7 @@ the alert topic. Titles include the device id:
 | Monitoring active | the dashboard rate (`window`) is available, so alerts are armed | 2 |
 | Sensor problem | no pressure readings for 2 minutes | 4 |
 | Sensor back | readings resumed | 3 |
+| Update available | the daily check found a newer release (once per release) | 3 |
 
 ## Web API
 
@@ -261,6 +270,8 @@ the alert topic. Titles include the device id:
 | GET | `/api/scan` | yes | Wi-Fi scan (`?start=1` starts one) |
 | POST | `/api/test` | yes | test notification to every destination; `?urgent=1` for the priority 5 test |
 | POST | `/api/geo` | yes | look up the location now |
+| POST | `/api/update/check` | yes | check GitHub for a newer release now (result in status `upd`) |
+| POST | `/api/update/install` | yes | download and install the newer release, then restart; 409 if there is none |
 | GET | `/api/files` | yes | files on flash (`path`, `size`), used / total bytes |
 | GET | `/api/file?path=/h/20438.bin` | yes | download a file. `/config.json` is generated from the live settings and includes passwords and tokens only when an admin password is set |
 | POST | `/api/file/delete?path=/h/<day>.bin` | yes | delete a history day file (only those) |
@@ -298,8 +309,8 @@ endpoint.
 ## Tests
 
 **Unit tests** cover the rule state machine (thresholds, hysteresis, hold time, cooldown, reminders,
-"cleared" messages; `test/test_rules`) and the pressure maths (sea-level pressure, rate fit, tendency words;
-`test/test_calc`). They run on a PC with gcc, or on the board itself:
+"cleared" messages; `test/test_rules`), the pressure maths (sea-level pressure, rate fit, tendency words;
+`test/test_calc`) and the update check's version comparison (`test/test_version`). They run on a PC with gcc, or on the board itself:
 
 ```sh
 pio test -e native                                   # PC (needs gcc / MinGW)
@@ -336,6 +347,7 @@ src/Notify.*         ntfy / Discord / webhook sender task
 src/MqttHA.*         Home Assistant MQTT discovery, state and events
 src/Net.*            Wi-Fi, setup AP + captive portal, mDNS, NTP
 src/Geo.*            Wi-Fi geolocation (BeaconDB) and elevation (Open-Meteo)
+src/FwUpdate.*       daily GitHub release check and install (Version.h compares versions)
 src/Led.*            status LED patterns (own task)
 src/WebUI.*          HTTP API, OTA, file browser
 src/Config.*         settings (JSON on LittleFS)
