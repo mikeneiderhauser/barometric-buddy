@@ -15,6 +15,9 @@ bool staConnected();
 bool ready();
 bool apActive();
 String ip();
+// "dhcp", "static", or why a configured static IP isn't in use: "dhcp (static IP invalid)" /
+// "dhcp (static IP failed)" (name lookups failed with it; retried at the next restart)
+const char* ipMode();
 String hostname();
 String apSsid();
 void applyTimezone();

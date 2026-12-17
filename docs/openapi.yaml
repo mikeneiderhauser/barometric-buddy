@@ -94,6 +94,12 @@ components:
         ssid: { type: string }
         wpass: { type: string }
         apPass: { type: string, description: "Setup network password, 8-63 characters; \"-\" resets to the default" }
+        ipStatic: { type: boolean, description: "Static IP on the home network instead of DHCP (a change reboots)" }
+        sIp: { type: string, description: "Static IP address" }
+        sGw: { type: string, description: "Gateway" }
+        sMask: { type: string, description: "Subnet mask, default 255.255.255.0" }
+        sDns1: { type: string, description: "DNS server (the settings page requires it; empty via the API = the gateway)" }
+        sDns2: { type: string, description: "Second DNS server (optional)" }
         tz: { type: string, description: "POSIX TZ string" }
         ntp: { type: string, description: "NTP server" }
         sensor: { type: string, description: "auto, bme280, aht20bmp280, bmp280" }
@@ -149,7 +155,8 @@ paths:
         `tend3h` (3-hour change, mbar), `rules` (per-rule value, `active`, `pending` = waiting out the
         hold time), `geo` (location, and `wx` = Open-Meteo's current model pressure there), `upd` (update check:
         `status`, `latest`, `newer`, `url`, `t`, `busy`, `installing`, `progress`), uptime,
-        firmware, Wi-Fi, MQTT and notifier status.
+        firmware, Wi-Fi (`ipMode`: dhcp, static, or "dhcp (static IP failed / invalid)"; `gw`, `mask`, `dns`
+        while connected), MQTT and notifier status.
       responses:
         "200": { description: Status object, content: { application/json: { schema: { type: object } } } }
   /api/history:

@@ -200,6 +200,12 @@ void handleStatus(AsyncWebServerRequest* r) {
   d["wifi"] = Net::staConnected();
   d["ssid"] = WiFi.SSID();
   d["rssi"] = Net::staConnected() ? WiFi.RSSI() : 0;
+  d["ipMode"] = Net::ipMode();
+  if (Net::staConnected()) {
+    d["gw"] = WiFi.gatewayIP().toString();
+    d["mask"] = WiFi.subnetMask().toString();
+    d["dns"] = WiFi.dnsIP(0).toString();
+  }
   d["timeValid"] = timeValid();
   d["time"] = timeValid() ? formatLocalTime(nowEpoch()) : String("not synced");
   d["sensorOk"] = live.sensorOk;

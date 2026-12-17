@@ -55,6 +55,10 @@ struct AppConfig {
   bool setupDone = false;  // settings saved from the home network once; ends the barobuddy.local name
   String wifiPass;
   String apPass = DEFAULT_AP_PASS;  // setup network (AP) password, 8-63 chars
+  // Static IP on the home network (off = DHCP). Empty DNS = the gateway. Net falls back to DHCP until the
+  // next restart if the values don't parse or name lookups fail with them.
+  bool ipStatic = false;
+  String ipAddr, ipGw, ipMask = "255.255.255.0", ipDns1, ipDns2;
 
   // Alerts
   uint16_t windowMin = 60;      // window for the rate shown on the dashboard / sent to HA

@@ -165,7 +165,17 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <datalist id="ssids"></datalist>
  <div class="hint" id="netlist"></div>
  <div class="row"><label>Password</label><input type="password" name="wpass"></div>
- <div class="hint">Changing Wi-Fi reboots the device.</div>
+ <div class="row"><label>Static IP address</label><input type="checkbox" name="ipStatic" id="ipStatic"></div>
+ <div id="staticip" style="display:none">
+  <div class="row"><label>IP address</label><input type="text" name="sIp" placeholder="192.168.1.50" inputmode="decimal"></div>
+  <div class="row"><label>Gateway</label><input type="text" name="sGw" placeholder="192.168.1.1" inputmode="decimal"></div>
+  <div class="row"><label>Subnet mask</label><input type="text" name="sMask" placeholder="255.255.255.0" inputmode="decimal"></div>
+  <div class="row"><label>DNS server</label><input type="text" name="sDns1" placeholder="192.168.1.1" inputmode="decimal"></div>
+  <div class="row"><label>Second DNS</label><input type="text" name="sDns2" placeholder="(none)" inputmode="decimal"></div>
+  <div class="actions"><button type="button" class="btn sec" id="ipcur">Use current address</button></div>
+  <div class="hint">With a static IP the device doesn't learn the DNS server from the router, so enter one (often the router's address; "Use current address" fills in the one it uses now). Pick an address outside the router's DHCP range. A reserved address in the router (DHCP reservation) does the same job and can't be mistyped. If the device can't look up names with these settings, it switches back to an automatic address until its next restart, so a typo doesn't leave it unreachable.</div>
+ </div>
+ <div class="hint">Changing Wi-Fi or the IP address reboots the device.</div>
  <div class="row"><label>Setup network password</label><input type="password" name="apPass" minlength="8" maxlength="63"></div>
  <div class="hint">Password for the BarometricBuddy-xxxxxx network the device opens when it can't reach Wi-Fi (8-63 characters; "-" restores the default). Changing it reboots the device.</div>
  <div class="actions"><button type="button" class="btn" id="wifisave">Save and connect</button><span class="msg" id="wifimsg"></span></div>
@@ -397,10 +407,12 @@ async function loadConfig(only){try{const c=await api('/api/config');
    if(el.type=='checkbox')el.checked=!!v;else el.value=v??'';
    if(el.type=='password'){el.value='';el.placeholder=c._has&&c._has[el.name]?'(saved, leave blank to keep)':'';}}
   if(f.hasAttribute('data-rules'))renderRules(c.rules||[]);}
+ showStatic();
  $('#mqttBase').placeholder=c._defaultBase;cfgLoaded=true;if(!only&&status&&status.ap)scanWifi(false);}
  catch(e){$$('.savemsg').forEach(m=>m.textContent='Could not load settings: '+e.message)}}
 
 $$('form.cfg').forEach(form=>form.onsubmit=async e=>{e.preventDefault();const f=e.target,msg=f.querySelector('.savemsg');
+ if(f.id=='syscfg'){const ie=ipErr();if(ie){msg.textContent=ie;return}}
  const o=f.hasAttribute('data-rules')?{rules:collectRules()}:{};
  for(const el of f.elements){if(!el.name)continue;
   if(el.type=='checkbox')o[el.name]=el.checked;
@@ -483,8 +495,22 @@ const chartF=()=>{const u=localStorage.getItem('bbChartUnit');return u?u=='f':te
 function showTUnit(){const f=chartF();curVals();$('#tunit').textContent=f?'°F':'°C';$$('#tunits button').forEach(b=>b.classList.toggle('on',(b.dataset.u=='f')==f))}
 $$('#tunits button').forEach(b=>b.onclick=()=>{localStorage.setItem('bbChartUnit',b.dataset.u);showTUnit();drawAll()});
 showTUnit();
+// Static IP fields: shown when the box is ticked; checked before saving
+const ipRe=/^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+function showStatic(){$('#staticip').style.display=$('#ipStatic').checked?'':'none'}
+$('#ipStatic').onchange=showStatic;
+$('#ipcur').onclick=()=>{const f=$('#syscfg'),s=status||{};if(!s.wifi){$('#wifimsg').textContent='Not connected to Wi-Fi, so there is no current address to copy.';return}
+ f.sIp.value=s.ip;f.sGw.value=s.gw||'';f.sMask.value=s.mask||'';f.sDns1.value=s.dns||'';};
+function ipErr(){const f=$('#syscfg');if(!f.ipStatic.checked)return '';
+ for(const[n,l,req]of[['sIp','IP address',1],['sGw','Gateway',1],['sMask','Subnet mask',1],['sDns1','DNS server',1],['sDns2','Second DNS',0]]){
+  const v=f[n].value.trim();if(!v&&!req)continue;if(!ipRe.test(v))return l+(v?' is not a valid address ('+v+').':' is needed for a static IP.');}
+ const n=a=>a.split('.').reduce((x,y)=>x*256+ +y,0),ip=n(f.sIp.value.trim()),gw=n(f.sGw.value.trim()),m=n(f.sMask.value.trim());
+ if((ip&m)!==(gw&m))return 'The IP address and gateway are not on the same network with this subnet mask.';
+ if(ip===gw)return 'The IP address can\'t be the same as the gateway.';return '';}
 $('#wifisave').onclick=async()=>{const v=n=>$('#syscfg [name='+n+']').value,o={ssid:v('ssid').trim()};
  if(!o.ssid){$('#wifimsg').textContent='Pick or type a network first.';return}
+ const ie=ipErr();if(ie){$('#wifimsg').textContent=ie;return}
+ const f=$('#syscfg');o.ipStatic=f.ipStatic.checked;for(const k of['sIp','sGw','sMask','sDns1','sDns2'])o[k]=v(k).trim();
  if(v('wpass'))o.wpass=v('wpass');if(v('apPass'))o.apPass=v('apPass');
  $('#wifimsg').textContent='Saving...';
  try{const r=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});
@@ -513,7 +539,7 @@ function geoText(s){const g=s.geo||{};if(g.lat==null)return 'unknown ('+(g.statu
 function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed(0)+' KB';
  const up=s.uptime,ut=Math.floor(up/86400)+'d '+Math.floor(up%86400/3600)+'h '+Math.floor(up%3600/60)+'m';
  const rows=[['Device ID',s.id],['Firmware',s.fw+' ('+s.env+')'],['Uptime',ut],['Time',s.time],
-  ['Wi-Fi',s.wifi?s.ssid+' ('+s.rssi+' dBm)':'not connected'],['IP / host',s.ip+' / '+s.host],
+  ['Wi-Fi',s.wifi?s.ssid+' ('+s.rssi+' dBm)':'not connected'],['IP / host',s.ip+' / '+s.host+(s.ipMode&&s.ipMode!='dhcp'?' ('+s.ipMode+')':'')],
   ['Setup AP',s.ap?'on ('+s.apSsid+')':'off'],['Sensor',s.sensor+(s.sensorWarn?' ('+s.sensorWarn+')':'')],
   ['Home Assistant (MQTT)',s.mqtt],['Status LED',s.led],['History in RAM',s.histRam+' min ('+s.histPending+' not yet saved)'],
   ['Location',geoText(s)],['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+(s.psram?', PSRAM '+kb(s.psram):'')]];

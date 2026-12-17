@@ -304,6 +304,12 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   doc["sensor"] = cfg.sensorType;
   doc["ssid"] = cfg.wifiSsid;
   doc["setupDone"] = cfg.setupDone;
+  doc["ipStatic"] = cfg.ipStatic;
+  doc["sIp"] = cfg.ipAddr;
+  doc["sGw"] = cfg.ipGw;
+  doc["sMask"] = cfg.ipMask;
+  doc["sDns1"] = cfg.ipDns1;
+  doc["sDns2"] = cfg.ipDns2;
   doc["window"] = cfg.windowMin;
   JsonArray rules = doc["rules"].to<JsonArray>();
   for (const AlertRule& r : cfg.rules) ruleToJson(r, rules.add<JsonObject>());
@@ -385,6 +391,13 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
   if (loading && !getBool(o, "setupDone", cfg.setupDone))
     cfg.setupDone = cfg.wifiSsid.length() > 0;  // config from before this flag: an existing unit is set up
   wifiChanged |= getSecret(o, "wpass", cfg.wifiPass, loading);
+  // static IP: applied when Wi-Fi starts, so a change reboots
+  wifiChanged |= getBool(o, "ipStatic", cfg.ipStatic);
+  wifiChanged |= getStr(o, "sIp", cfg.ipAddr);
+  wifiChanged |= getStr(o, "sGw", cfg.ipGw);
+  wifiChanged |= getStr(o, "sMask", cfg.ipMask);
+  wifiChanged |= getStr(o, "sDns1", cfg.ipDns1);
+  wifiChanged |= getStr(o, "sDns2", cfg.ipDns2);
   {
     // setup network password: "-" resets to the default; too short / long is ignored (WPA2: 8-63)
     String ap = cfg.apPass;

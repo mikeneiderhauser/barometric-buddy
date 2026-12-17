@@ -147,6 +147,10 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
 - `cfg.flushMin` (1–60, default 5): history RAM → flash interval. `cfg.tempF`: Fahrenheit first (both
   units always shown). `cfg.geo` / `cfg.altAuto`: location lookup and altitude-from-location.
 - Main loop is on the task watchdog (30 s, `enableLoopWDT`); MQTT reconnect backs off 15 s → 5 min.
+- Static IP: `cfg.ipStatic` + `ipAddr`/`ipGw`/`ipMask`/`ipDns1`/`ipDns2` (keys `ipStatic`, `sIp`, `sGw`, `sMask`,
+  `sDns1`, `sDns2`; a change reboots). `Net::applyIpConfig` before `WiFi.begin`; empty DNS = gateway. If
+  `primeDns`'s lookup fails with it, Net switches to DHCP until restart (status `ipMode`), so a typo can't
+  strand a remote unit. Status also has `gw`/`mask`/`dns` for the UI's "Use current address".
 - NTP: `cfg.ntpServer` (default pool.ntp.org) + time.google.com / time.nist.gov fallbacks, applied by
   `Net::applyTimezone()` (also on settings change). "Started" waits for the clock, max 30 s after Wi-Fi.
 

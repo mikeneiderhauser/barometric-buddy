@@ -41,6 +41,36 @@ void updateOnboardName() {
   if (onboardName) Serial.println("[net] also answering as " ONBOARD_HOST ".local until setup is saved");
 }
 bool haveSsid = false;
+
+// Static IP (cfg.ipStatic). Applied to the station interface after WiFi.mode, before WiFi.begin.
+enum class IpMode { Dhcp, Static, StaticInvalid, StaticFailed };
+IpMode ipState = IpMode::Dhcp;
+
+void applyIpConfig() {
+  bool on;
+  String a, g, m, d1, d2;
+  {
+    Lock l(cfgMutex);
+    on = cfg.ipStatic;
+    a = cfg.ipAddr;
+    g = cfg.ipGw;
+    m = cfg.ipMask;
+    d1 = cfg.ipDns1;
+    d2 = cfg.ipDns2;
+  }
+  if (!on) return;
+  IPAddress ip, gw, mask, dns1, dns2((uint32_t)0);
+  bool ok = ip.fromString(a) && gw.fromString(g) && mask.fromString(m) && (uint32_t)ip != 0 &&
+            (uint32_t)gw != 0 && (d1.isEmpty() || dns1.fromString(d1)) && (d2.isEmpty() || dns2.fromString(d2));
+  if (ok && d1.isEmpty()) dns1 = gw;  // most home routers answer DNS
+  if (ok) ok = WiFi.config(ip, gw, mask, dns1, dns2);
+  ipState = ok ? IpMode::Static : IpMode::StaticInvalid;
+  if (ok)
+    Serial.printf("[net] static IP %s, gateway %s, mask %s, DNS %s\n", a.c_str(), g.c_str(), m.c_str(),
+                  dns1.toString().c_str());
+  else
+    Serial.println("[net] static IP settings invalid, using DHCP");
+}
 uint32_t disconnectedSince = 0;
 uint32_t connectedSince = 0;
 uint32_t lastRetry = 0;
@@ -153,6 +183,15 @@ bool staConnected() { return WiFi.status() == WL_CONNECTED; }
 std::atomic<bool> netReady{false};
 bool ready() { return netReady && staConnected(); }
 
+const char* ipMode() {
+  switch (ipState) {
+    case IpMode::Static: return "static";
+    case IpMode::StaticInvalid: return "dhcp (static IP invalid)";
+    case IpMode::StaticFailed: return "dhcp (static IP failed)";
+    default: return "dhcp";
+  }
+}
+
 String ip() {
   if (staConnected()) return WiFi.localIP().toString();
   if (apOn) return AP_IP.toString();
@@ -168,12 +207,23 @@ String ntpPrimary;
 // check aborts ("Required to lock TCPIP core functionality"). It crashed a unit right after an update.
 // So SNTP only runs while connected, and on connecting the main loop makes that first lookup itself,
 // with SNTP stopped, before any task resolves a name (they wait for Net::ready()).
-void primeDns() {
+// Returns false if a static IP was in use and the lookup failed with it: then it has switched to DHCP and
+// reconnects (a wrong gateway, mask or DNS would otherwise leave the unit unreachable at someone's house).
+bool primeDns() {
   esp_sntp_stop();
   IPAddress ip;
-  WiFi.hostByName(ntpPrimary.length() ? ntpPrimary.c_str() : "pool.ntp.org", ip);
+  bool ok = WiFi.hostByName(ntpPrimary.length() ? ntpPrimary.c_str() : "pool.ntp.org", ip) == 1;
+  if (!ok && ipState == IpMode::Static) {
+    Serial.println("[net] name lookup failed with the static IP, switching to DHCP until restart");
+    ipState = IpMode::StaticFailed;
+    WiFi.config(IPAddress((uint32_t)0), IPAddress((uint32_t)0), IPAddress((uint32_t)0));
+    WiFi.disconnect();
+    WiFi.begin(ssid.c_str(), pw.c_str());
+    return false;
+  }
   netReady = true;
   applyTimezone();  // starts SNTP
+  return true;
 }
 
 void applyTimezone() {
@@ -245,6 +295,7 @@ void begin() {
     startAP();
   } else {
     WiFi.mode(WIFI_STA);
+    applyIpConfig();
     WiFi.setAutoReconnect(true);
     WiFi.begin(ssid.c_str(), pw.c_str());
     lastRetry = millis();
@@ -271,7 +322,10 @@ void loop() {
       WiFi.setAutoReconnect(true);
       Serial.printf("[net] connected, IP %s, RSSI %d\n", WiFi.localIP().toString().c_str(),
                     WiFi.RSSI());
-      primeDns();
+      if (!primeDns()) {
+        connectedSince = 0;  // reconnecting with DHCP
+        return;
+      }
       if (!mdnsOn && MDNS.begin(host.c_str())) {
         MDNS.addService("http", "tcp", 80);
         MDNS.addService("barobuddy", "tcp", 80);  // lets other tools find Barometric Buddies

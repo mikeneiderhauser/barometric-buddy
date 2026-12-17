@@ -66,7 +66,6 @@ release's firmware to GitHub Pages: <https://mikeneiderhauser.github.io/barometr
 Chrome or Edge, plug in a board and click Install; it picks the S3 or classic ESP32 image by chip. One-time
 setup: repository Settings → Pages → Source: **GitHub Actions**.
 
-
 ### Notifications start off
 Every build ships with **no notification destination configured**: ntfy is off with no topic, and Home
 Assistant, Discord and the webhook are off too. A new or factory-reset unit sends nothing until someone sets
@@ -78,6 +77,15 @@ messages carry the device's IP address and location in the house's network.
 The setup network (`BarometricBuddy-xxxxxx`) uses WPA2 with the password **`barobuddy`** on new and
 factory-reset units. Change it per unit under System → Wi-Fi → Setup network password (8–63 characters), or
 for all units you build with `'-DDEFAULT_AP_PASS="your-password"'` in `platformio_local.ini`.
+
+### Static IP address
+By default the unit gets its address from the router (DHCP). For a fixed address, either reserve one in
+the router (DHCP reservation: nothing to type on the unit) or tick **System → Wi-Fi → Static IP address**
+and enter the IP address, gateway, subnet mask and DNS server (a second DNS server is optional). **Use
+current address** copies what the router gave it, including the DNS server it uses now. Pick an address outside the router's DHCP range. Saving
+reboots the unit. If name lookups fail with the static settings (wrong gateway, mask or DNS), the unit
+switches back to DHCP until its next restart, so a typo doesn't leave it unreachable; System shows
+"dhcp (static IP failed)" then. Config keys: `ipStatic`, `sIp`, `sGw`, `sMask`, `sDns1`, `sDns2`.
 
 ### Fleet topic (system messages)
 To see every unit you look after come online, create one long random ntfy topic for yourself and paste it
