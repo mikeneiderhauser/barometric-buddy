@@ -14,7 +14,8 @@ browser, Wi-Fi and phone alerts in about 15 minutes. The rest of this README is 
 - Web dashboard with charts (6 h to 30 d), settings page, Wi-Fi setup portal, OTA firmware upload
 - History: 1-minute averages on internal flash (LittleFS, ~9.9 MB on the S3, default 60 days kept). No SD card. CSV export, file browser and settings backup on the System page.
 - Location from nearby Wi-Fi (BeaconDB, opt-out) to fill in the altitude for sea-level pressure
-- Boards: ESP32-S3 N16R8 (main target) and classic ESP32 devkits (`esp32dev`, e.g. the old ESPHome sensor)
+- Boards: ESP32-S3 N16R8 (main target) and classic ESP32 devkits (`esp32dev`, e.g. the old ESPHome sensor).
+  A unit running ESPHome can be [switched remotely](docs/migrate-from-esphome.md) from Home Assistant
 
 ## Hardware
 
@@ -60,11 +61,13 @@ The tooling follows net2rf-led: `tools/version.py` (version from `git describe`)
 
 **Releases:** GitHub Actions (`.github/workflows/build.yml`) runs the unit tests and builds both boards on
 every push. Pushing a tag such as `v0.2.0` also creates a GitHub release with `barobuddy-<env>.bin` (web
-update) and `barobuddy-<env>.factory.bin` (first USB flash) for each board; units pick it up in their next update check. The same run publishes the
+update) and `barobuddy-<env>.factory.bin` (first USB flash) for each board, plus `barobuddy-<env>.bin.md5` (for ESPHome's
+download-and-install, see [docs/migrate-from-esphome.md](docs/migrate-from-esphome.md)); units pick it up in their next update check. The same run publishes the
 **browser flasher** (`flasher/`, [ESP Web Tools](https://esphome.github.io/esp-web-tools/)) with that
 release's firmware to GitHub Pages: <https://mikeneiderhauser.github.io/barometric-buddy/>. Open it in
 Chrome or Edge, plug in a board and click Install; it picks the S3 or classic ESP32 image by chip. One-time
 setup: repository Settings → Pages → Source: **GitHub Actions**.
+
 
 ### Notifications start off
 Every build ships with **no notification destination configured**: ntfy is off with no topic, and Home
@@ -94,6 +97,20 @@ into each unit's **Connections → ntfy → System topic** (or set `ntfySysTopic
 e.g. "Office (5915cc): Started", while alerts go to the household's own topic.
 
 ## First-time setup
+
+**Wi-Fi over USB (quickest):** right after an install, the browser flasher offers **Connect to Wi-Fi**: pick
+the network, enter the password, and the unit joins it and shows its address (Improv Wi-Fi over the USB
+serial port). Without a browser, `tools/improv.py` does the same from a terminal (needs pyserial;
+PlatformIO's Python has it):
+
+```sh
+python tools/improv.py COM6 --scan             # networks the unit can see
+python tools/improv.py COM6 --ssid "Home"      # asks for the password, joins, saves
+```
+
+The unit tries the new network first and saves it only once it has joined (25 s), so a typo leaves the
+old setting in place. It also works on a unit that's already set up, to move it to another network.
+Then carry on at step 4. **Without USB:**
 
 1. Power it up. With no Wi-Fi saved it opens a network **BarometricBuddy-xxxxxx** (password `barobuddy`
    unless the build or the host changed it).
@@ -377,7 +394,8 @@ endpoint.
 
 **Unit tests** cover the rule state machine (thresholds, hysteresis, hold time, cooldown, reminders,
 "cleared" messages; `test/test_rules`), the pressure maths (sea-level pressure, rate fit, tendency words;
-`test/test_calc`) and the update check's version comparison (`test/test_version`). They run on a PC with gcc, or on the board itself:
+`test/test_calc`), the update check's version comparison (`test/test_version`) and the Improv Wi-Fi
+framing (`test/test_improv`). They run on a PC with gcc, or on the board itself:
 
 ```sh
 pio test -e native                                   # PC (needs gcc / MinGW)
@@ -414,11 +432,12 @@ src/AlertEngine.*    per-rule alert state machine
 src/Notify.*         ntfy / Discord / webhook sender task
 src/MqttHA.*         Home Assistant MQTT discovery, state and events
 src/Net.*            Wi-Fi, setup AP + captive portal, mDNS, NTP
+src/Improv.*         Wi-Fi setup over USB serial (Improv; framing in ImprovProto.h)
 src/Geo.*            Wi-Fi geolocation (BeaconDB) and elevation (Open-Meteo)
 src/FwUpdate.*       daily GitHub release check and install (Version.h compares versions)
 src/Led.*            status LED patterns (own task)
 src/WebUI.*          HTTP API, OTA, file browser
 src/Config.*         settings (JSON on LittleFS)
 web/index.html       the web UI (embedded at build time)
-docs/                quick start, ntfy, Home Assistant, Discord and webhook guides
+docs/                quick start, ntfy, Home Assistant, Discord, webhook and ESPHome-switch guides
 ```

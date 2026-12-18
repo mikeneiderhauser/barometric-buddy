@@ -9,6 +9,8 @@
 #include <LittleFS.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <nvs.h>
+#include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <time.h>
@@ -23,6 +25,7 @@
 #include "Geo.h"
 #include "History.h"
 #include "Led.h"
+#include "Improv.h"
 #include "MqttHA.h"
 #include "Net.h"
 #include "Notify.h"
@@ -176,6 +179,70 @@ void rememberFirmware() {
   p.end();
 }
 
+// Settings handed over by the previous firmware for a remote switch (the ESPHome "Switch to Barometric
+// Buddy" button, docs/migrate-from-esphome.md): NVS namespace "bbseed", strings ssid, pass, and optionally
+// mqtt_host, mqtt_port, mqtt_user, mqtt_pass (turns the Home Assistant connection on). Used only by a
+// unit with no Wi-Fi saved; erased either way.
+String handoverStr(nvs_handle_t h, const char* key) {
+  size_t n = 0;
+  if (nvs_get_str(h, key, nullptr, &n) != ESP_OK || n < 2 || n > 128) return "";
+  std::vector<char> b(n);
+  if (nvs_get_str(h, key, b.data(), &n) != ESP_OK) return "";
+  return String(b.data());
+}
+
+void adoptHandover() {
+  nvs_handle_t h;
+  if (nvs_open("bbseed", NVS_READONLY, &h) != ESP_OK) return;  // nothing handed over
+  String ssid = handoverStr(h, "ssid"), pass = handoverStr(h, "pass");
+  String mHost = handoverStr(h, "mqtt_host"), mPort = handoverStr(h, "mqtt_port");
+  String mUser = handoverStr(h, "mqtt_user"), mPass = handoverStr(h, "mqtt_pass");
+  nvs_close(h);
+  bool fresh;
+  {
+    Lock l(cfgMutex);
+    fresh = cfg.wifiSsid.isEmpty();
+    if (fresh && ssid.length()) {
+      cfg.wifiSsid = ssid;
+      cfg.wifiPass = pass;
+      if (mHost.length()) {
+        cfg.mqttEnabled = true;
+        cfg.mqttHost = mHost;
+        if (mPort.toInt() > 0 && mPort.toInt() < 65536) cfg.mqttPort = mPort.toInt();
+        cfg.mqttUser = mUser;
+        cfg.mqttPass = mPass;
+      }
+    }
+  }
+  if (fresh && ssid.length()) {
+    bool ok = ConfigStore::save();
+    Serial.printf("[main] took over Wi-Fi '%s'%s from the previous firmware (%s)\n", ssid.c_str(),
+                  mHost.length() ? " and MQTT" : "", ok ? "saved" : "SAVE FAILED");
+  } else {
+    Serial.println("[main] handed-over settings ignored: Wi-Fi is already set up");
+  }
+  if (nvs_open("bbseed", NVS_READWRITE, &h) == ESP_OK) {
+    nvs_erase_all(h);
+    nvs_commit(h);
+    nvs_close(h);
+  }
+}
+
+// After an update from a firmware whose bootloader has rollback on (ESPHome's has), the new image runs
+// on trial and the bootloader reverts on the next reset unless the image confirms itself. Confirm once
+// the unit is on Wi-Fi a minute after boot; if it never gets there, a power cycle brings the old one back.
+void confirmFirmware() {
+  static bool done = false;
+  if (done || millis() < 60000 || !Net::ready()) return;
+  done = true;
+  esp_ota_img_states_t st;
+  if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
+      st == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_err_t e = esp_ota_mark_app_valid_cancel_rollback();
+    Serial.printf("[main] firmware confirmed after update (%s)\n", e == ESP_OK ? "ok" : esp_err_to_name(e));
+  }
+}
+
 void systemMessages() {
   // "Started": wait for the clock (so the message and status carry the time), at most 30 s
   if (!startupSent && Net::staConnected() && !wifiUpMs) wifiUpMs = millis();
@@ -297,6 +364,7 @@ void setup() {
   rememberFirmware();
 
   ConfigStore::begin();
+  adoptHandover();
   Led::begin();
   Sensors::begin(PIN_I2C_SDA, PIN_I2C_SCL, cfg.sensorType);
   History::begin();
@@ -333,12 +401,14 @@ void setup() {
 
 void loop() {
   Net::loop();
+  Improv::loop();
   MqttHA::loop();
   Geo::loop();
   FwUpdate::loop();
   Peers::loop();
   AlertEngine::loop();
   checkBootButton();
+  confirmFirmware();
   systemMessages();
 
   if (millis() - lastSampleMs >= SAMPLE_INTERVAL_MS) {

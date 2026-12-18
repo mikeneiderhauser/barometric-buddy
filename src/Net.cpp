@@ -278,6 +278,33 @@ uint32_t geoAps(std::vector<GeoAp>& out) {
   return lastScanDoneMs ? millis() - lastScanDoneMs : UINT32_MAX;
 }
 
+void useWifi(const String& s, const String& p) {
+  ssid = s;
+  pw = p;
+  haveSsid = true;
+  netReady = false;  // primeDns runs again on the new connection
+  connectedSince = 0;
+  disconnectedSince = millis();
+  lastRetry = millis();
+  WiFi.disconnect(false, false, 1000);  // wait for the old link to drop, so it isn't taken for the new one
+  if (!apOn) WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(ssid.c_str(), pw.c_str());
+  Serial.printf("[net] trying '%s'\n", ssid.c_str());
+}
+
+void forgetWifi() {
+  ssid = "";
+  pw = "";
+  haveSsid = false;
+  netReady = false;
+  connectedSince = 0;
+  WiFi.disconnect();
+  if (!apOn) startAP();
+}
+
+String wifiSsid() { return ssid; }
+
 void begin() {
   scanMutex = xSemaphoreCreateMutex();
   host = HOST_PREFIX + deviceId;

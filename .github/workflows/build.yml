@@ -80,6 +80,8 @@ jobs:
           mkdir dist
           cp .pio/build/${{ matrix.env }}/firmware.bin dist/barobuddy-${{ matrix.env }}.bin
           cp .pio/build/${{ matrix.env }}/firmware.factory.bin dist/barobuddy-${{ matrix.env }}.factory.bin
+          # checksum for ESPHome's ota.http_request.flash (remote switch from ESPHome)
+          (cd dist && md5sum barobuddy-${{ matrix.env }}.bin | cut -d' ' -f1 > barobuddy-${{ matrix.env }}.bin.md5)
           ls -l dist
       - uses: actions/upload-artifact@v7
         with:

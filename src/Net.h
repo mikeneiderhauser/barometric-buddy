@@ -36,4 +36,9 @@ struct GeoAp {
   int8_t rssi;
 };
 uint32_t geoAps(std::vector<GeoAp>& out);
+// Improv (USB Wi-Fi setup): switch the station to these credentials now, without saving them.
+// staConnected() then tells when it joined. Call again with the old ones (or forgetWifi) to go back.
+void useWifi(const String& ssid, const String& pass);
+void forgetWifi();  // no network: the setup AP stays up
+String wifiSsid();  // network the station uses (or tries)
 }  // namespace Net

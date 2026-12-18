@@ -37,6 +37,13 @@ You only do this once. Later versions install over Wi-Fi (step 7).
 
 ## 4. Connect it to Wi-Fi
 
+**Easiest:** when the install finishes, the flasher offers **Connect to Wi-Fi**. Pick your network, enter
+its password, and it shows the device's address when it has joined; open it and bookmark it
+(see the addresses in point 4 below).
+(No browser? `python tools/improv.py <port> --ssid "YourNetwork"` from the repository does the same.)
+
+**Or through its setup network:**
+
 1. With no Wi-Fi saved, the device opens its own network: **BarometricBuddy-xxxxxx**, password
    **`barobuddy`**. Join it from your phone or computer.
 2. The setup page opens by itself (if not, browse to **http://192.168.4.1**).

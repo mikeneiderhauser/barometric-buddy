@@ -29,6 +29,7 @@ this file free of personal details: no addresses, MACs, IPs, names of people or 
   (sea level, `RateFit` least squares used by `History::computeRate`, tendency words used by the daily
   summary). Keep that logic in those plain-C++ headers and add a test for each behaviour change.
 - `test/test_version`: `src/Version.h` (update check version comparison).
+- `test/test_improv`: `src/ImprovProto.h` (Improv Wi-Fi serial framing).
 - On the board: `pio test -e esp32s3-n16r8 --upload-port <port> --test-port <port>` (uploads a test image;
   re-flash the firmware afterwards).
 - `tools/device_test.py [host] [--sim] [--auth PASS]` (host defaults to `$BAROBUDDY_HOST`): HTTP checks against a running unit. Default is
@@ -98,6 +99,7 @@ conventions and reference implementations:
 | `Led.*` | status LED task (WS2812 via `rgbLedWrite`, or PWM); state priority OTA > alert > sensor fault > approaching > AP > connecting > normal; reads AlertEngine's lock-free LED summary |
 | `Net.*` | Wi-Fi scan runs in the main loop with cached results (`Net::requestScan`/`scanJson`); AP mode is always AP+STA so scanning doesn't switch modes. STA + fallback AP `BarometricBuddy-<id>` with captive DNS, mDNS `barobuddy-<id>.local`, NTP |
 | `WebUI.*` | ESPAsyncWebServer: `/`, `/api/*`, `/update` (OTA); basic auth user `admin` (optional, not enforced). `guard(r, changes)` on every settings/action endpoint: Host must be ours (DNS rebinding) and POSTs need the `X-PM` header (CSRF; the page's `api()` adds it). `/api/export.csv` and `/api/file` stream via `beginChunkedResponse` (fsMutex per chunk). File browser `/api/files`, `/api/file` (`/config.json` is generated, secrets only with an admin password), `/api/file/delete` (only `/h/*.bin`). `/api/history` capped at 31 days (AsyncTCP task watchdog) |
+| `Improv.*` | Improv Wi-Fi over the UART (main loop): ESP Web Tools' "Connect to Wi-Fi" after an install, or `tools/improv.py` without a browser. Device info, state, scan list (Net's cache), Wi-Fi settings: `Net::useWifi` tries them unsaved, success = `Net::ready()` on that SSID within 25 s, then saved to cfg; failure goes back to the saved network (or `Net::forgetWifi`). Framing in plain-C++ `ImprovProto.h`, frames end with `\n` like ESPHome's |
 | `Peers.*` | Other units on the LAN (after net2rf-led peers, simplified): JSON heartbeat broadcast on UDP 42424 every 30 s (hello on connect, answered at once) with live readings; online < 90 s, forgotten after 10 min, max 16; `/api/peers`. mDNS also advertises `_barobuddy._tcp` (TXT id, fw). No alert dedupe (yet) |
 | `FwUpdate.*` | Daily GitHub release check + one-click install (see open item 5); task like Geo |
 | `Geo.*` | Wi-Fi geolocation: after Wi-Fi + 20 s, weekly, or `/api/geo`. BSSIDs from `Net::geoAps` (scan cache, `_nomap` skipped) → BeaconDB (`considerIp:false`, then IP fallback on 404) → Open-Meteo elevation, in a short-lived task. Sets `cfg.altitudeM` when `cfg.altAuto` and accuracy ≤ 2 km (never from the IP fallback). Result kept in NVS `geo`. With any location (IP one too) it also fetches Open-Meteo current `pressure_msl` / `surface_pressure` every 30 min (`geo.wx` in status; dashboard shows the difference to the sensor's sea-level value) |
@@ -140,6 +142,11 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
   `/api/openapi.yaml`, which `tools/embed_ui.py` embeds from `docs/openapi.yaml`. **Keep `docs/openapi.yaml`
   in sync with the API.**
 - Level rules use sea-level pressure (`cfg.altitudeM`); rate is the same for station or sea level.
+- Switch from ESPHome (`docs/migrate-from-esphome.md`): an ESPHome button writes NVS namespace `bbseed`
+  (`ssid`, `pass`, `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`) and runs `ota.http_request.flash` with
+  the release `.bin` + `.bin.md5`. `main.cpp` `adoptHandover()` uses it only when no Wi-Fi is saved (turns
+  MQTT on) and erases it. `confirmFirmware()` marks a `PENDING_VERIFY` image valid once on Wi-Fi 60 s after
+  boot (ESPHome's bootloader has rollback on). The unit keeps ESPHome's partition table: 60 KB `spiffs`.
 - Times are UTC epoch. Before NTP syncs, `main.cpp` keeps 1-minute records against uptime (`preSync`,
   24 h cap, 6 h without PSRAM) and backfills them with real times at sync; rate and alerts start then.
 - Setup AP is WPA2: `cfg.apPass` (key `apPass`, secret-style), default `DEFAULT_AP_PASS` ("barobuddy",
