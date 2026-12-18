@@ -185,7 +185,7 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
    set `FW_VERSION` to the tag. Actions are on the Node 24 majors (setup-python@v7, cache@v6,
    upload-artifact@v7, download-artifact@v8, softprops@v3, pages v5).
 5. **Firmware update check**: done 2026-12-16 (`FwUpdate.*`, `Version.h`, `test/test_version`). Daily
-   (`cfg.updCheck`, key `updChk`) GET `api.github.com/repos/UPDATE_REPO/releases/latest`; newer tag →
+   (`cfg.updCheck`, key `updChk`) GET `github.com/UPDATE_REPO/releases/latest` and read the tag from its redirect to `/releases/tag/<tag>` (since 0.1.6; the API's ~15 KB release JSON failed with IncompleteInput on a classic ESP32 short of heap), then check the asset's download URL redirects (404 = not in that release); newer tag →
    one ntfy/HA system message per release (NVS `pm/updSeen`) + dashboard banner; Install button →
    `/api/update/install` streams `barobuddy-<FW_ENV>.bin` into `Update`. TLS verified against the IDF CA bundle
    (`x509_crt_bundle`, ~69 KB) on both boards; `-DUPDATE_PINNED_CA` switches to the pinned roots in

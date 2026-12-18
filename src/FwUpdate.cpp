@@ -22,12 +22,14 @@ extern const uint8_t x509_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
 #endif
 
 namespace {
-constexpr const char* API_URL = "https://api.github.com/repos/" UPDATE_REPO "/releases/latest";
+// github.com answers this with a redirect to /releases/tag/<tag>: the tag without reading any JSON
+// (the API's release JSON is ~15 KB, which a classic ESP32 short of heap couldn't read whole)
+constexpr const char* LATEST_URL = "https://github.com/" UPDATE_REPO "/releases/latest";
+constexpr const char* DL_BASE = "https://github.com/" UPDATE_REPO "/releases/download/";
 constexpr const char* ASSET = "barobuddy-" FW_ENV ".bin";
 constexpr uint32_t FIRST_AFTER_MS = 90UL * 1000;         // after Wi-Fi: let "Started" and Geo go first
 constexpr uint32_t EVERY_MS = 24UL * 60 * 60 * 1000;     // daily
 constexpr uint32_t RETRY_MS = 60UL * 60 * 1000;          // after a failed check
-constexpr int MAX_BODY = 64 * 1024;                      // release JSON, notes included
 constexpr int TOO_MANY_REDIRECTS = -1000;               // Get::run, not an HTTPClient code
 
 SemaphoreHandle_t mtx = nullptr;
@@ -35,7 +37,6 @@ String status = "not checked yet";
 String latest;        // tag of the latest release, "" = unknown
 String releaseUrl;    // its GitHub page
 String binUrl;        // our board's .bin in it, "" = not in that release
-uint32_t binSize = 0;
 uint32_t checkedEpoch = 0;
 bool newer = false;
 int progress = -1;    // install progress in %, -1 = not installing
@@ -74,7 +75,10 @@ struct Get {
     http.reset();
     client.reset();
   }
-  int run(String url, const char* accept) {
+  String location;  // with stopAt: the redirect target that matched it
+  // stopAt: return the redirect (its code, target in `location`) once its target contains this
+  int run(String url, const char* accept, const char* stopAt = nullptr) {
+    location = "";
     for (int hop = 0; hop < 5; hop++) {
       close();
       client.reset(new WiFiClientSecure());
@@ -92,6 +96,10 @@ struct Get {
       if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) return code;
       String loc = http->header("Location");
       if (!loc.startsWith("https://")) return code;  // GitHub sends absolute https URLs
+      if (stopAt && loc.indexOf(stopAt) >= 0) {
+        location = loc;
+        return code;
+      }
       url = loc;
     }
     return TOO_MANY_REDIRECTS;  // too many redirects
@@ -116,41 +124,26 @@ void checkTask(void*) {
   int code;
   bool ok = false;
   String msg, tag, url, page;
-  uint32_t size = 0;
   {
     Get g;
-    code = g.run(API_URL, "application/vnd.github+json");
-    HTTPClient& http = *g.http;
-    if (code == 200) {
-      JsonDocument filter;
-      filter["tag_name"] = true;
-      filter["html_url"] = true;
-      filter["assets"][0]["name"] = true;
-      filter["assets"][0]["browser_download_url"] = true;
-      filter["assets"][0]["size"] = true;
-      // Read the whole body first (the client honours Content-Length); parsing straight from the TLS
-      // stream ended early (IncompleteInput). A release's JSON is ~10 KB plus its notes.
-      int len = http.getSize();
-      String body = len > 0 && len <= MAX_BODY ? http.getString() : String();
-      JsonDocument d;
-      DeserializationError e = body.length() ? deserializeJson(d, body, DeserializationOption::Filter(filter))
-                                             : DeserializationError(DeserializationError::IncompleteInput);
-      if (len > MAX_BODY) Serial.printf("[update] release info too large (%d bytes)\n", len);
-      tag = d["tag_name"] | "";
-      page = d["html_url"] | "";
-      for (JsonObject a : d["assets"].as<JsonArray>()) {
-        if (strcmp(a["name"] | "", ASSET) == 0) {
-          url = a["browser_download_url"] | "";
-          size = a["size"] | 0;
-        }
+    code = g.run(LATEST_URL, nullptr, "/releases/tag/");
+    if (code >= 300 && code < 400 && g.location.length()) {
+      page = g.location;
+      tag = page.substring(page.indexOf("/releases/tag/") + 14);
+      int q = tag.indexOf('?');
+      if (q >= 0) tag = tag.substring(0, q);
+      code = 200;
+      g.close();  // one TLS connection at a time (heap on boards without PSRAM)
+      // Is our board's file in that release? The download URL redirects to the asset host if so.
+      if (Version::isNewer(tag.c_str(), FW_VERSION)) {
+        Get a;
+        int ac = a.run(String(DL_BASE) + tag + "/" + ASSET, nullptr, "://");
+        if (ac >= 300 && ac < 400) url = String(DL_BASE) + tag + "/" + ASSET;
+        else if (ac != 404) code = ac;  // couldn't tell: report it, retry later
       }
-      if (e || tag.isEmpty()) {
-        code = -2;
-        msg = String("could not read the release info (") + (e ? e.c_str() : "no tag_name") + ")";
-        Serial.println("[update] " + msg);
-      }
+    } else if (code == 200) {
+      code = 404;  // no redirect: the repo has no release yet
     }
-    http.end();
   }
 
   if (code == 200) {
@@ -164,7 +157,6 @@ void checkTask(void*) {
     latest = tag;
     releaseUrl = page;
     binUrl = url;
-    binSize = size;
     newer = isNew && url.length();
     checkedEpoch = timeValid() ? nowEpoch() : 0;
     if (newer) notifyPending = true;
@@ -344,7 +336,6 @@ void statusJson(JsonObject o) {
   if (latest.length()) o["latest"] = latest;
   if (releaseUrl.length()) o["url"] = releaseUrl;
   o["newer"] = newer;
-  if (newer && binSize) o["size"] = binSize;
   if (checkedEpoch) o["t"] = checkedEpoch;
   o["busy"] = (bool)running;
   o["installing"] = (bool)inst;
