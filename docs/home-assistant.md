@@ -104,7 +104,8 @@ start with `[SIM]`), `title` and `message`.
 [`docs/blueprints/barobuddy-notify.yaml`](blueprints/barobuddy-notify.yaml) sends alerts, tests,
 "cleared" and system messages to phones with the Home Assistant app and/or as Home Assistant
 notifications (the bell in the sidebar). Each rule keeps one notification, so a new alert or its
-"cleared" message replaces the last one. Options: **Phones** (any number of companion-app phones),
+"cleared" message replaces the last one. Options: **Phones** (any number of companion-app phones), **Notify action** (optional, e.g. a notify
+group such as `notify.phone_and_watch`; comma-separated for several),
 **Critical alerts on phones** (priority-5 rules sound in silent mode and Do Not Disturb: iPhone Critical
 Alert, Android alarm stream; other alerts are time-sensitive / high priority), **Also show in Home
 Assistant**, and which message kinds to include. The phone's notify action is taken from its device name

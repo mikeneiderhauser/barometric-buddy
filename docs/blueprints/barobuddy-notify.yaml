@@ -27,6 +27,14 @@ blueprint:
           multiple: true
           filter:
             - integration: mobile_app
+    notify_action:
+      name: Notify action (optional)
+      description: >
+        A notify action to call as well, for example a notify group that sends to a phone and a watch
+        (notify.phone_and_watch). Separate several with commas.
+      default: ""
+      selector:
+        text: {}
     critical:
       name: Critical alerts on phones
       description: >
@@ -69,6 +77,7 @@ triggers:
 
 variables:
   phones: !input phones
+  notify_action: !input notify_action
   critical: !input critical
   in_ha: !input in_ha
   include_tests: !input include_tests
@@ -114,14 +123,21 @@ actions:
               notification_id: "{{ note_id }}"
               title: "{{ title }}"
               message: "{{ message }}"
-  # Phones: the companion app's notify action is named after the phone (notify.mobile_app_<name>).
-  # The tag makes a newer message for the same rule replace the older one; with "cleared" messages
-  # off, the alert's notification is removed instead.
+  # Phones: the companion app's notify action is named after the phone (notify.mobile_app_<name>),
+  # plus any notify actions typed in (groups such as phone + watch). The tag makes a newer message for
+  # the same rule replace the older one; with "cleared" messages off, the alert's notification is
+  # removed instead.
   - repeat:
-      for_each: "{{ phones }}"
+      for_each: >
+        {% set ns = namespace(s=[]) %}
+        {% for p in phones %}{% set ns.s = ns.s + ['notify.mobile_app_' ~ (device_attr(p, 'name') | slugify)] %}{% endfor %}
+        {% for a in (notify_action | default('')).split(',') %}{% set a = a | trim %}
+          {% if a %}{% set ns.s = ns.s + [a if a.startswith('notify.') else 'notify.' ~ a] %}{% endif %}
+        {% endfor %}
+        {{ ns.s | unique | list }}
       sequence:
         - variables:
-            svc: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+            svc: "{{ repeat.item }}"
         - if:
             - condition: template
               value_template: "{{ etype == 'cleared' and not include_cleared }}"
