@@ -1,9 +1,13 @@
 #include "MqttHA.h"
 
 #include <ArduinoJson.h>
+#include <Preferences.h>
 #include <PubSubClient.h>
 #include <Update.h>
 #include <WiFi.h>
+
+#include <utility>
+#include <vector>
 
 #include "AlertEngine.h"
 #include "Config.h"
@@ -24,6 +28,11 @@ bool statePending = false;
 bool installRequested = false;  // HA's update entity pressed Install (handled in loop)
 String lastUpdateState;          // last firmware state sent (re-sent only when it changes)
 uint32_t lastUpdateCheckMs = 0;
+bool allowCtl = true;            // cfg.haCtl: settings, restart and install from Home Assistant
+bool restartRequested = false;
+std::vector<std::pair<String, String>> pendingSet;  // settings from HA, applied in loop (not in the callback)
+String lastSettings, lastRuleSig;  // last settings state sent; rule ids/names/types (a change re-announces)
+uint32_t lastSettingsCheckMs = 0;
 uint32_t discoveryAtMs = 0;  // events wait a few seconds after discovery so HA has the event entity
 uint32_t lastAttempt = 0;
 uint32_t retryMs = 15000;  // reconnect backoff: 15 s doubling to 5 min (connect blocks the loop)
@@ -62,6 +71,221 @@ void publishJson(const String& topic, JsonDocument& d, bool retain) {
     Serial.printf("[mqtt] publish failed (%u bytes) to %s\n", (unsigned)payload.length(),
                   topic.c_str());
   }
+}
+
+// ---- Settings from Home Assistant (cfg.haCtl) ----
+// Entities with entity_category "config": altitude, altitude from location, restart, and per alert rule
+// on/off, threshold, priority and (rate rules) window. State: retained JSON on <base>/settings; commands on
+// <base>/set/<what> (alt, altAuto, rule/<id>/on|thr|pri|win), applied through ConfigStore::fromJson like
+// the web UI's settings, so the same limits apply.
+
+String cfgTopic(const char* comp, const String& key) {
+  return prefix + "/" + comp + "/" MQTT_PREFIX "_" + deviceId + "/" + key + "/config";
+}
+void clearEntity(const char* comp, const String& key) { mqtt.publish(cfgTopic(comp, key).c_str(), "", true); }
+
+void ctlEntity(JsonDocument& d, const String& key, const String& name, const String& cmd) {
+  d["name"] = name;
+  d["unique_id"] = uid(key.c_str());
+  d["has_entity_name"] = true;
+  d["entity_category"] = "config";
+  d["availability_topic"] = base + "/status";
+  d["state_topic"] = base + "/settings";
+  d["command_topic"] = base + "/set/" + cmd;
+  addDevice(d);
+}
+
+struct RuleInfo {
+  uint8_t id;
+  String name;
+  bool level;
+  uint8_t metric;
+};
+
+std::vector<RuleInfo> ruleInfos() {
+  std::vector<RuleInfo> v;
+  Lock l(cfgMutex);
+  for (const AlertRule& r : cfg.rules) v.push_back({r.id, r.name, r.isLevel, r.metric});
+  return v;
+}
+
+// Rule ids with entities in HA, kept in NVS so a rule deleted while offline still loses its entities
+void loadAnnounced(uint8_t* m) {
+  memset(m, 0, 32);
+  Preferences p;
+  if (!p.begin("pm", true)) return;
+  if (p.isKey("haRules")) p.getBytes("haRules", m, 32);
+  p.end();
+}
+void saveAnnounced(const uint8_t* m) {
+  Preferences p;
+  if (!p.begin("pm", false)) return;
+  p.putBytes("haRules", m, 32);
+  p.end();
+}
+
+void announceRule(const RuleInfo& r) {
+  String k = "rule" + String(r.id), cmd = "rule/" + String(r.id) + "/", v = "value_json.r" + String(r.id);
+  {
+    JsonDocument d;
+    ctlEntity(d, k + "_on", r.name, cmd + "on");
+    d["value_template"] = "{{ 'ON' if " + v + ".on else 'OFF' }}";
+    d["icon"] = "mdi:bell-cog-outline";
+    publishJson(cfgTopic("switch", k + "_on"), d, true);
+  }
+  {
+    JsonDocument d;
+    ctlEntity(d, k + "_thr", r.name + " threshold", cmd + "thr");
+    d["value_template"] = "{{ " + v + ".thr }}";
+    d["mode"] = "box";
+    d["icon"] = "mdi:tune-vertical";
+    if (!r.level) {
+      d["unit_of_measurement"] = "mbar/h", d["min"] = 0.1, d["max"] = 20, d["step"] = 0.1;
+    } else if (r.metric == 1) {
+      d["unit_of_measurement"] = "\xC2\xB0" "C", d["min"] = -40, d["max"] = 85, d["step"] = 0.5;
+    } else if (r.metric == 2) {
+      d["unit_of_measurement"] = "%", d["min"] = 0, d["max"] = 100, d["step"] = 1;
+    } else {
+      d["unit_of_measurement"] = "mbar", d["min"] = 800, d["max"] = 1100, d["step"] = 0.5;
+    }
+    publishJson(cfgTopic("number", k + "_thr"), d, true);
+  }
+  {
+    JsonDocument d;
+    ctlEntity(d, k + "_pri", r.name + " priority", cmd + "pri");
+    d["value_template"] = "{{ " + v + ".pri }}";
+    d["min"] = 1, d["max"] = 5, d["step"] = 1, d["mode"] = "slider";
+    d["icon"] = "mdi:volume-high";
+    publishJson(cfgTopic("number", k + "_pri"), d, true);
+  }
+  if (!r.level) {
+    JsonDocument d;
+    ctlEntity(d, k + "_win", r.name + " window", cmd + "win");
+    d["value_template"] = "{{ " + v + ".win }}";
+    d["unit_of_measurement"] = "min", d["min"] = 10, d["max"] = 360, d["step"] = 5, d["mode"] = "box";
+    d["icon"] = "mdi:timer-outline";
+    publishJson(cfgTopic("number", k + "_win"), d, true);
+  } else {
+    clearEntity("number", k + "_win");
+  }
+}
+
+void clearRule(int id) {
+  String k = "rule" + String(id);
+  clearEntity("switch", k + "_on");
+  clearEntity("number", k + "_thr");
+  clearEntity("number", k + "_pri");
+  clearEntity("number", k + "_win");
+}
+
+void publishSettingsDiscovery() {
+  uint8_t was[32], now[32];
+  loadAnnounced(was);
+  memset(now, 0, sizeof(now));
+  if (allowCtl) {
+    {
+      JsonDocument d;
+      ctlEntity(d, "altitude", "Altitude", "alt");
+      d["value_template"] = "{{ value_json.alt }}";
+      d["unit_of_measurement"] = "m", d["min"] = -500, d["max"] = 9000, d["step"] = 1, d["mode"] = "box";
+      d["icon"] = "mdi:image-filter-hdr";
+      publishJson(cfgTopic("number", "altitude"), d, true);
+    }
+    {
+      JsonDocument d;
+      ctlEntity(d, "alt_auto", "Altitude from location", "altAuto");
+      d["value_template"] = "{{ 'ON' if value_json.altAuto else 'OFF' }}";
+      d["icon"] = "mdi:map-marker-radius";
+      publishJson(cfgTopic("switch", "alt_auto"), d, true);
+    }
+    {
+      JsonDocument d;
+      d["name"] = "Restart";
+      d["unique_id"] = uid("restart");
+      d["has_entity_name"] = true;
+      d["device_class"] = "restart";
+      d["entity_category"] = "config";
+      d["availability_topic"] = base + "/status";
+      d["command_topic"] = base + "/cmd";
+      d["payload_press"] = "restart";
+      addDevice(d);
+      publishJson(cfgTopic("button", "restart"), d, true);
+    }
+    for (const RuleInfo& r : ruleInfos()) {
+      announceRule(r);
+      now[r.id / 8] |= 1 << (r.id % 8);
+    }
+  } else {
+    clearEntity("number", "altitude");
+    clearEntity("switch", "alt_auto");
+    clearEntity("button", "restart");
+  }
+  for (int id = 1; id < 256; id++)
+    if ((was[id / 8] & (1 << (id % 8))) && !(now[id / 8] & (1 << (id % 8)))) clearRule(id);
+  if (memcmp(was, now, sizeof(now))) saveAnnounced(now);
+}
+
+// Settings state, and a signature of the rules' ids, names and types (a change needs new entities)
+String settingsState(String& sig) {
+  JsonDocument d;
+  sig = "";
+  {
+    Lock l(cfgMutex);
+    d["alt"] = (int)lroundf(cfg.altitudeM);
+    d["altAuto"] = cfg.altAuto;
+    for (const AlertRule& r : cfg.rules) {
+      JsonObject o = d["r" + String(r.id)].to<JsonObject>();
+      o["on"] = r.enabled;
+      o["thr"] = serialized(String(r.threshold, 2));
+      o["pri"] = r.priority;
+      o["win"] = r.windowMin;
+      sig += String(r.id) + ":" + r.name + ":" + (r.isLevel ? String(r.metric) : String("rate")) + ";";
+    }
+  }
+  String out;
+  serializeJson(d, out);
+  return out;
+}
+
+void applySetting(const String& what, const String& val) {
+  JsonDocument in;
+  if (what == "alt") {
+    in["alt"] = val.toFloat();
+    in["altAuto"] = false;  // a typed altitude stays (the location lookup would overwrite it)
+  } else if (what == "altAuto") {
+    in["altAuto"] = val == "ON";
+  } else if (what.startsWith("rule/")) {
+    int s = what.indexOf('/', 5);
+    if (s < 0) return;
+    int id = what.substring(5, s).toInt();
+    String f = what.substring(s + 1);
+    if (f != "on" && f != "thr" && f != "pri" && f != "win") return;
+    std::vector<AlertRule> rules;
+    {
+      Lock l(cfgMutex);
+      rules = cfg.rules;
+    }
+    JsonArray arr = in["rules"].to<JsonArray>();
+    bool found = false;
+    for (const AlertRule& r : rules) {
+      JsonObject o = arr.add<JsonObject>();
+      ConfigStore::ruleToJson(r, o);
+      if (r.id != id) continue;
+      found = true;
+      if (f == "on") o["en"] = val == "ON";
+      else if (f == "thr") o["thr"] = val.toFloat();
+      else if (f == "pri") o["pri"] = val.toInt();
+      else o["win"] = val.toInt();
+    }
+    if (!found) return;
+  } else {
+    return;
+  }
+  bool wifiChanged = false, netChanged = false;
+  ConfigStore::fromJson(in.as<JsonVariantConst>(), false, wifiChanged, netChanged);
+  bool ok = ConfigStore::save();
+  Serial.printf("[mqtt] from Home Assistant: %s = %s (%s)\n", what.c_str(), val.c_str(), ok ? "saved" : "SAVE FAILED");
+  lastSettings = "";  // send the new values at once
 }
 
 void publishDiscovery() {
@@ -146,8 +370,10 @@ void publishDiscovery() {
     u["device_class"] = "firmware";
     u["entity_category"] = "config";
     u["state_topic"] = base + "/update";
-    u["command_topic"] = base + "/cmd";
-    u["payload_install"] = "install";
+    if (allowCtl) {
+      u["command_topic"] = base + "/cmd";
+      u["payload_install"] = "install";
+    }
     u["availability_topic"] = avail;
     addDevice(u);
     publishJson(prefix + "/update/" MQTT_PREFIX "_" + deviceId + "/firmware/config", u, true);
@@ -171,6 +397,7 @@ void publishDiscovery() {
   types.add("system");  // device messages: started / updated, warm-up done, sensor lost / back
   addDevice(d);
   publishJson(prefix + "/event/" MQTT_PREFIX "_" + deviceId + "/alert_event/config", d, true);
+  publishSettingsDiscovery();
   Serial.println("[mqtt] discovery published");
 }
 
@@ -184,6 +411,7 @@ void loadCfg() {
   prefix = cfg.mqttPrefix;
   base = cfg.mqttBase.length() ? cfg.mqttBase : String(MQTT_PREFIX "/") + deviceId;
   devName = cfg.deviceName;
+  allowCtl = cfg.haCtl;
 }
 
 void onMessage(char* topic, byte* payload, unsigned int len) {
@@ -191,10 +419,15 @@ void onMessage(char* topic, byte* payload, unsigned int len) {
   if (String(topic) == prefix + "/status" && len == 6 && memcmp(payload, "online", 6) == 0) {
     discoveryPending = true;
   }
+  if (!allowCtl) return;
+  String t(topic);
   // Install from HA's update entity: the same as the web UI's button (official GitHub release only)
-  if (String(topic) == base + "/cmd" && len == 7 && memcmp(payload, "install", 7) == 0) {
-    installRequested = true;
-  }
+  if (t == base + "/cmd" && len == 7 && memcmp(payload, "install", 7) == 0) installRequested = true;
+  if (t == base + "/cmd" && len == 7 && memcmp(payload, "restart", 7) == 0) restartRequested = true;
+  // Settings: copied here, applied in loop (publishing from the callback would reuse its buffer)
+  String setp = base + "/set/";
+  if (t.startsWith(setp) && len > 0 && len < 24 && pendingSet.size() < 8)
+    pendingSet.emplace_back(t.substring(setp.length()), String((const char*)payload, len));
 }
 
 // State for the update entity. latest = installed when there's nothing newer (or the check is off).
@@ -288,8 +521,11 @@ void loop() {
     mqtt.publish(will.c_str(), "online", true);
     mqtt.subscribe((prefix + "/status").c_str());
     mqtt.subscribe((base + "/cmd").c_str());
+    mqtt.subscribe((base + "/set/#").c_str());
     discoveryPending = true;
     lastUpdateState = "";
+    lastSettings = "";
+    lastRuleSig = "";
     setStatus("connected to " + host);
     Serial.println("[mqtt] connected");
   }
@@ -301,6 +537,26 @@ void loop() {
     publishDiscovery();
     discoveryAtMs = millis();
     statePending = true;
+  }
+
+  while (!pendingSet.empty()) {
+    std::pair<String, String> c = pendingSet.front();
+    pendingSet.erase(pendingSet.begin());
+    applySetting(c.first, c.second);
+  }
+  if (restartRequested) {
+    restartRequested = false;
+    Serial.println("[mqtt] restart requested from Home Assistant");
+    g_requestReboot = true;
+  }
+  if (millis() - lastSettingsCheckMs > 5000 || lastSettings.isEmpty()) {
+    lastSettingsCheckMs = millis();
+    String sig, st = settingsState(sig);
+    if (sig != lastRuleSig) {
+      if (!lastRuleSig.isEmpty()) discoveryPending = true;  // rules added, removed or renamed: re-announce
+      lastRuleSig = sig;
+    }
+    if (st != lastSettings && mqtt.publish((base + "/settings").c_str(), st.c_str(), true)) lastSettings = st;
   }
 
   if (installRequested) {

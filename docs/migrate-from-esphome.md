@@ -40,6 +40,9 @@ substitutions:
 
 http_request:
   verify_ssl: false
+  buffer_size_rx: 4096   # GitHub's download redirect has a very long address
+  buffer_size_tx: 2048
+  timeout: 30s
 
 ota:
   - platform: esphome
@@ -91,6 +94,13 @@ minute or two a **Barometric Buddy** device appears under Settings → Devices &
   notifications. See the [quick start](quick-start.md) from step 5 and the [Home Assistant guide](home-assistant.md).
 - Move dashboards and automations from the old ESPHome entities, then delete the ESPHome device in HA.
 - The router usually gives it the same IP (same MAC), but the name changes to `barobuddy-xxxxxx`.
+
+## If the switch doesn't start
+
+Watch the device's **Logs** in ESPHome Builder while pressing the button. `HTTP_CLIENT: Out of buffer`
+with "Failed to connect to MD5 URL" means the `buffer_size_rx` / `buffer_size_tx` lines above are missing:
+GitHub answers with a redirect to an address of about a thousand characters, more than the default
+512-byte buffers hold. The unit then simply stays on ESPHome.
 
 ## If it doesn't come back
 

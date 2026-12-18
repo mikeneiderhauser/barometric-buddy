@@ -129,6 +129,7 @@ components:
         mqttPass: { type: string }
         mqttPrefix: { type: string, description: "HA discovery prefix", example: homeassistant }
         mqttBase: { type: string, description: "State topic base; empty = barobuddy/<id>" }
+        haCtl: { type: boolean, description: "Allow settings (altitude, rule on/off, threshold, priority, window), Restart and firmware Install from Home Assistant over MQTT (default true)" }
         discEn: { type: boolean }
         discUrl: { type: string, description: "Discord webhook URL" }
         hookEn: { type: boolean }

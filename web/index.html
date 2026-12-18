@@ -139,6 +139,8 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="row"><label>Password</label><input type="password" name="mqttPass"></div>
  <div class="row"><label>Discovery prefix</label><input type="text" name="mqttPrefix" placeholder="homeassistant"></div>
  <div class="row"><label>Base topic</label><input type="text" name="mqttBase" id="mqttBase"></div>
+ <div class="row"><label>Allow changes from Home Assistant</label><input type="checkbox" name="haCtl"></div>
+ <div class="hint">Altitude, alert rule on/off, thresholds, priorities and windows, Restart, and firmware Install as entities in Home Assistant. Anyone who can publish to your MQTT broker can then change them.</div>
  <div class="hint">The device and its sensors show up in Home Assistant automatically. Use the "Pressure alert" event entity as an automation trigger.</div>
 </fieldset>
 

@@ -339,6 +339,7 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   doc["mqttUser"] = cfg.mqttUser;
   doc["mqttPrefix"] = cfg.mqttPrefix;
   doc["mqttBase"] = cfg.mqttBase;
+  doc["haCtl"] = cfg.haCtl;
   doc["discEn"] = cfg.discordEnabled;
   doc["hookEn"] = cfg.webhookEnabled;
   doc["hookUrl"] = cfg.webhookUrl;
@@ -455,6 +456,7 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
   netChanged |= getSecret(o, "mqttPass", cfg.mqttPass, loading);
   netChanged |= getStr(o, "mqttPrefix", cfg.mqttPrefix);
   netChanged |= getStr(o, "mqttBase", cfg.mqttBase);
+  netChanged |= getBool(o, "haCtl", cfg.haCtl);
   netChanged |= getStr(o, "name", cfg.deviceName);  // HA device name
 
   getBool(o, "discEn", cfg.discordEnabled);

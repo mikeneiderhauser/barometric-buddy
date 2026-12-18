@@ -48,6 +48,8 @@ A device named after the unit (Settings → Devices & services → MQTT) with:
 | Alert / Rising alert / Falling alert | binary sensors | on while a rule is active |
 | Pressure alert | event | fires on every alert (see below) |
 | Firmware | update | installed and latest version (from the daily update check, System → Device on the unit); shows under Settings → Updates, and **Install** there installs the GitHub release like the unit's own button |
+| Altitude, Altitude from location, Restart | config entities | see [Settings from Home Assistant](#settings-from-home-assistant) |
+| *rule* (on/off), *rule* threshold / priority / window | config entities | one set per alert rule, named after it |
 | IP address, MAC address, Wi-Fi signal | diagnostic sensors | under Diagnostic on the device page; the MAC also links the device to router integrations |
 
 The pressure sensors are sent without HA's "pressure" device class on purpose. With it, HA would show
@@ -58,6 +60,29 @@ let it be rediscovered.
 
 State is published once a minute as one retained JSON message, so HA has values right after it restarts.
 The device publishes `online`/`offline` (last will) for availability.
+
+#### Settings from Home Assistant
+
+With **Allow changes from Home Assistant** on (Connections → Home Assistant, on by default), the device
+page has a **Configuration** section: the altitude, whether the location lookup may set it, a Restart
+button, and for each alert rule a switch (on/off), its threshold, priority (1–5) and, for rate rules, its
+window in minutes. Changes are saved on the unit at once, with the same limits as its web page, and show up
+there too. Setting the altitude turns "Altitude from location" off, so the lookup doesn't overwrite it.
+New, renamed or deleted rules (made on the unit's web page) get their entities added or removed.
+
+Anyone who can publish to your broker can change these (and install firmware updates), so keep the broker
+behind a login; turn the option off to make the unit read-only from HA.
+
+Topics: settings state `<base>/settings` (retained JSON), commands `<base>/set/alt`, `<base>/set/altAuto`
+(`ON`/`OFF`), `<base>/set/rule/<id>/on|thr|pri|win`, and `<base>/cmd` with `restart` or `install`.
+
+#### Dashboard
+
+[`dashboards/barometric-buddy.yaml`](dashboards/barometric-buddy.yaml) is a ready-made dashboard view
+(built-in cards only): current values and a rate gauge, 48-hour and 30-day history, the alert log, and
+the settings above. Paste it into a dashboard's raw configuration editor under `views:`, once per unit,
+and replace `barometric_buddy` with each unit's entity prefix (instructions at the top of the file).
+HA blueprints can't create dashboards, so this is a copy-and-replace template.
 
 ### 4. Alert automations
 

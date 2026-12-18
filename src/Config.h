@@ -100,6 +100,7 @@ struct AppConfig {
   String mqttPass;
   String mqttPrefix = "homeassistant";
   String mqttBase;              // empty = barobuddy/<id>
+  bool haCtl = true;            // allow settings, restart and firmware install from Home Assistant
 
   // Discord webhook
   bool discordEnabled = false;

@@ -1,0 +1,135 @@
+# Home Assistant dashboard view for one Barometric Buddy (built-in cards only, HA 2024.10 or later).
+#
+# Add it: Settings -> Dashboards -> open (or add) a dashboard -> pencil -> three dots -> Raw configuration
+# editor, and paste this under `views:` (one copy per unit). Then replace every `barometric_buddy` with the
+# unit's entity prefix: the part after "sensor." in its Pressure sensor's entity ID. A unit named
+# "Barometric Buddy" uses barometric_buddy; a second one gets barometric_buddy_2 unless you rename it
+# (device page -> pencil -> name, and let HA rename the entity IDs).
+#
+# The Settings section needs firmware 0.1.5 or later with "Allow changes from Home Assistant" on
+# (Connections -> Home Assistant). Rule entities are named after the rules: the defaults are
+# "Rising fast" and "Falling fast"; adjust the entity IDs below if you renamed or added rules.
+
+- title: Barometric Buddy
+  path: barometric-buddy
+  icon: mdi:gauge
+  type: sections
+  max_columns: 3
+  sections:
+    - type: grid
+      cards:
+        - type: heading
+          heading: Now
+        - type: tile
+          entity: sensor.barometric_buddy_sea_level_pressure
+          name: Sea-level pressure
+        - type: tile
+          entity: sensor.barometric_buddy_pressure_rate
+          name: Change per hour
+        - type: tile
+          entity: sensor.barometric_buddy_temperature
+        - type: tile
+          entity: sensor.barometric_buddy_humidity
+        - type: tile
+          entity: binary_sensor.barometric_buddy_alert
+          name: Alert
+        - type: tile
+          entity: sensor.barometric_buddy_active_alerts
+        - type: gauge
+          entity: sensor.barometric_buddy_pressure_rate
+          name: Rate (mbar/h)
+          min: -3
+          max: 3
+          needle: true
+          segments:
+            - from: -3
+              color: "#db4437"
+            - from: -1.5
+              color: "#ffa600"
+            - from: -0.75
+              color: "#43a047"
+            - from: 0.75
+              color: "#ffa600"
+            - from: 1.5
+              color: "#db4437"
+          grid_options:
+            columns: full
+
+    - type: grid
+      cards:
+        - type: heading
+          heading: History
+        - type: history-graph
+          title: Sea-level pressure, 48 hours
+          hours_to_show: 48
+          entities:
+            - entity: sensor.barometric_buddy_sea_level_pressure
+              name: Sea level
+          grid_options:
+            columns: full
+        - type: history-graph
+          title: Change per hour, 48 hours
+          hours_to_show: 48
+          entities:
+            - entity: sensor.barometric_buddy_pressure_rate
+              name: Rate
+          grid_options:
+            columns: full
+        - type: statistics-graph
+          title: Sea-level pressure, 30 days
+          days_to_show: 30
+          period: day
+          chart_type: line
+          stat_types:
+            - min
+            - mean
+            - max
+          entities:
+            - sensor.barometric_buddy_sea_level_pressure
+          grid_options:
+            columns: full
+        - type: logbook
+          title: Alerts, last 7 days
+          hours_to_show: 168
+          target:
+            entity_id: event.barometric_buddy_pressure_alert
+          grid_options:
+            columns: full
+
+    - type: grid
+      cards:
+        - type: heading
+          heading: Settings
+        - type: entities
+          title: Alert rules
+          entities:
+            - entity: switch.barometric_buddy_rising_fast
+              name: Rising fast
+            - entity: number.barometric_buddy_rising_fast_threshold
+              name: Threshold
+            - entity: number.barometric_buddy_rising_fast_window
+              name: Over
+            - entity: number.barometric_buddy_rising_fast_priority
+              name: Priority
+            - type: divider
+            - entity: switch.barometric_buddy_falling_fast
+              name: Falling fast
+            - entity: number.barometric_buddy_falling_fast_threshold
+              name: Threshold
+            - entity: number.barometric_buddy_falling_fast_window
+              name: Over
+            - entity: number.barometric_buddy_falling_fast_priority
+              name: Priority
+          grid_options:
+            columns: full
+        - type: entities
+          title: Device
+          entities:
+            - entity: number.barometric_buddy_altitude
+            - entity: switch.barometric_buddy_altitude_from_location
+            - entity: update.barometric_buddy_firmware
+            - entity: sensor.barometric_buddy_ip_address
+            - entity: sensor.barometric_buddy_wi_fi_signal
+            - entity: button.barometric_buddy_restart
+          grid_options:
+            columns: full
