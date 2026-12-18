@@ -99,6 +99,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: firmware-*   # not the Pages site artifact
           merge-multiple: true
       - name: Release notes
         run: |
@@ -148,6 +149,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: firmware-*   # not the Pages site artifact
           merge-multiple: true
       - name: Assemble site
         run: |

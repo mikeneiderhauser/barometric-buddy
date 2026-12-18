@@ -2,10 +2,12 @@
 
 #include <ArduinoJson.h>
 #include <PubSubClient.h>
+#include <Update.h>
 #include <WiFi.h>
 
 #include "AlertEngine.h"
 #include "Config.h"
+#include "FwUpdate.h"
 #include "Net.h"
 #include "Shared.h"
 
@@ -19,6 +21,9 @@ volatile bool needReconfig = true;
 volatile bool isConnected = false;
 bool discoveryPending = false;
 bool statePending = false;
+bool installRequested = false;  // HA's update entity pressed Install (handled in loop)
+String lastUpdateState;          // last firmware state sent (re-sent only when it changes)
+uint32_t lastUpdateCheckMs = 0;
 uint32_t discoveryAtMs = 0;  // events wait a few seconds after discovery so HA has the event entity
 uint32_t lastAttempt = 0;
 uint32_t retryMs = 15000;  // reconnect backoff: 15 s doubling to 5 min (connect blocks the loop)
@@ -44,6 +49,10 @@ void addDevice(JsonDocument& d) {
   dev["model"] = BOARD_MODEL " " PRODUCT_NAME;
   dev["sw_version"] = FW_VERSION;
   dev["configuration_url"] = "http://" + WiFi.localIP().toString() + "/";
+  // Lets HA match the device by MAC (shown on the device page, links it to router integrations)
+  JsonArray conn = dev["connections"].to<JsonArray>().add<JsonArray>();
+  conn.add("mac");
+  conn.add(WiFi.macAddress());
 }
 
 void publishJson(const String& topic, JsonDocument& d, bool retain) {
@@ -64,26 +73,31 @@ void publishDiscovery() {
     const char* unit;
     const char* tmpl;
     const char* icon;
+    bool diag;  // entity_category diagnostic (shown under Diagnostic on the device page)
   };
   static const Ent ents[] = {
       // No "pressure" device class on purpose: with it, HA converts to the unit system's unit (inHg in
       // US installs) and MQTT discovery can't suggest another. Without it HA shows mbar, as sent.
-      {"sensor", "pressure", "Pressure", nullptr, "mbar", "{{ value_json.pressure }}", "mdi:gauge"},
+      {"sensor", "pressure", "Pressure", nullptr, "mbar", "{{ value_json.pressure }}", "mdi:gauge", false},
       {"sensor", "sea_level_pressure", "Sea-level pressure", nullptr, "mbar",
-       "{{ value_json.sea_level }}", "mdi:gauge"},
+       "{{ value_json.sea_level }}", "mdi:gauge", false},
       {"sensor", "temperature", "Temperature", "temperature", "\xC2\xB0" "C",
-       "{{ value_json.temperature }}", nullptr},
-      {"sensor", "humidity", "Humidity", "humidity", "%", "{{ value_json.humidity }}", nullptr},
+       "{{ value_json.temperature }}", nullptr, false},
+      {"sensor", "humidity", "Humidity", "humidity", "%", "{{ value_json.humidity }}", nullptr, false},
       {"sensor", "pressure_rate", "Pressure rate", nullptr, "mbar/h", "{{ value_json.rate }}",
-       "mdi:chart-line-variant"},
+       "mdi:chart-line-variant", false},
       {"sensor", "active_alerts", "Active alerts", nullptr, nullptr, "{{ value_json.active }}",
-       "mdi:alert-outline"},
+       "mdi:alert-outline", false},
       {"binary_sensor", "any_alert", "Alert", nullptr, nullptr,
-       "{{ 'ON' if value_json.active != 'none' else 'OFF' }}", "mdi:bell-alert"},
+       "{{ 'ON' if value_json.active != 'none' else 'OFF' }}", "mdi:bell-alert", false},
       {"binary_sensor", "rising_alert", "Rising alert", nullptr, nullptr,
-       "{{ 'ON' if value_json.rising else 'OFF' }}", "mdi:trending-up"},
+       "{{ 'ON' if value_json.rising else 'OFF' }}", "mdi:trending-up", false},
       {"binary_sensor", "falling_alert", "Falling alert", nullptr, nullptr,
-       "{{ 'ON' if value_json.falling else 'OFF' }}", "mdi:trending-down"},
+       "{{ 'ON' if value_json.falling else 'OFF' }}", "mdi:trending-down", false},
+      {"sensor", "ip_address", "IP address", nullptr, nullptr, "{{ value_json.ip }}", "mdi:ip-network", true},
+      {"sensor", "mac_address", "MAC address", nullptr, nullptr, "{{ value_json.mac }}", "mdi:network-outline",
+       true},
+      {"sensor", "wifi_signal", "Wi-Fi signal", "signal_strength", "dBm", "{{ value_json.rssi }}", nullptr, true},
   };
 
   const String avail = base + "/status";
@@ -103,6 +117,7 @@ void publishDiscovery() {
       d["state_class"] = "measurement";
     }
     if (e.icon) d["icon"] = e.icon;
+    if (e.diag) d["entity_category"] = "diagnostic";
     if (strcmp(e.key, "pressure_rate") == 0) d["suggested_display_precision"] = 2;
     if (strcmp(e.unit ? e.unit : "", "mbar") == 0) d["suggested_display_precision"] = 1;
     addDevice(d);
@@ -120,6 +135,22 @@ void publishDiscovery() {
     String old = String(OLD_MQTT_PREFIX "/") + deviceId;
     mqtt.publish((old + "/state").c_str(), "", true);
     mqtt.publish((old + "/status").c_str(), "", true);
+  }
+
+  // Update entity: installed / latest firmware (from the daily update check), Install button in HA
+  {
+    JsonDocument u;
+    u["name"] = "Firmware";
+    u["unique_id"] = uid("firmware");
+    u["has_entity_name"] = true;
+    u["device_class"] = "firmware";
+    u["entity_category"] = "config";
+    u["state_topic"] = base + "/update";
+    u["command_topic"] = base + "/cmd";
+    u["payload_install"] = "install";
+    u["availability_topic"] = avail;
+    addDevice(u);
+    publishJson(prefix + "/update/" MQTT_PREFIX "_" + deviceId + "/firmware/config", u, true);
   }
 
   // Event entity: fires on every alert, easy to use as an automation trigger
@@ -160,6 +191,31 @@ void onMessage(char* topic, byte* payload, unsigned int len) {
   if (String(topic) == prefix + "/status" && len == 6 && memcmp(payload, "online", 6) == 0) {
     discoveryPending = true;
   }
+  // Install from HA's update entity: the same as the web UI's button (official GitHub release only)
+  if (String(topic) == base + "/cmd" && len == 7 && memcmp(payload, "install", 7) == 0) {
+    installRequested = true;
+  }
+}
+
+// State for the update entity. latest = installed when there's nothing newer (or the check is off).
+String updateState() {
+  JsonDocument s;
+  JsonObject o = s.to<JsonObject>();
+  FwUpdate::statusJson(o);
+  String latest = FW_VERSION;
+  if (o["newer"] | false) {
+    latest = o["latest"] | FW_VERSION;
+    if (latest.startsWith("v")) latest = latest.substring(1);
+  }
+  JsonDocument d;
+  d["installed_version"] = FW_VERSION;
+  d["latest_version"] = latest;
+  d["title"] = PRODUCT_NAME;
+  if (o["url"].is<const char*>()) d["release_url"] = o["url"];
+  d["in_progress"] = FwUpdate::installing();
+  String out;
+  serializeJson(d, out);
+  return out;
 }
 }  // namespace
 
@@ -231,7 +287,9 @@ void loop() {
     retryMs = 15000;
     mqtt.publish(will.c_str(), "online", true);
     mqtt.subscribe((prefix + "/status").c_str());
+    mqtt.subscribe((base + "/cmd").c_str());
     discoveryPending = true;
+    lastUpdateState = "";
     setStatus("connected to " + host);
     Serial.println("[mqtt] connected");
   }
@@ -243,6 +301,20 @@ void loop() {
     publishDiscovery();
     discoveryAtMs = millis();
     statePending = true;
+  }
+
+  if (installRequested) {
+    installRequested = false;
+    String err;
+    if (Update.isRunning()) err = "a firmware upload is in progress";
+    if (err.isEmpty() && FwUpdate::requestInstall(err)) Serial.println("[mqtt] firmware install requested from Home Assistant");
+    else Serial.printf("[mqtt] install from Home Assistant refused: %s\n", err.c_str());
+    lastUpdateState = "";  // re-send at once (in_progress, or back to idle)
+  }
+  if (millis() - lastUpdateCheckMs > 5000 || lastUpdateState.isEmpty()) {
+    lastUpdateCheckMs = millis();
+    String u = updateState();
+    if (u != lastUpdateState && mqtt.publish((base + "/update").c_str(), u.c_str(), true)) lastUpdateState = u;
   }
 
   if (statePending) {
@@ -261,6 +333,9 @@ void loop() {
     d["active"] = AlertEngine::activeNames();
     d["rising"] = AlertEngine::rising();
     d["falling"] = AlertEngine::falling();
+    d["ip"] = WiFi.localIP().toString();
+    d["mac"] = WiFi.macAddress();
+    d["rssi"] = WiFi.RSSI();
     publishJson(base + "/state", d, true);
   }
 

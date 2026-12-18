@@ -41,19 +41,20 @@ A device named after the unit (Settings → Devices & services → MQTT) with:
 |---|---|---|
 | Pressure | sensor, mbar | station pressure |
 | Sea-level pressure | sensor, mbar | uses the altitude setting |
-
-The pressure sensors are sent without HA's "pressure" device class on purpose. With it, HA would show
-them in its unit system's unit (inHg in a US install), and MQTT discovery has no way to suggest mbar.
-Statistics and history graphs work the same. Entities added by firmware before this change keep the unit
-HA picked then: open the entity's settings and set the unit to mbar, or delete the device in HA and
-let it be rediscovered.
-
 | Temperature | sensor, °C | HA converts to °F if your system uses it |
 | Humidity | sensor, % | empty with a BMP280-only board |
 | Pressure rate | sensor, mbar/h | over the dashboard window |
 | Active alerts | sensor | names of active rules, or `none` |
 | Alert / Rising alert / Falling alert | binary sensors | on while a rule is active |
 | Pressure alert | event | fires on every alert (see below) |
+| Firmware | update | installed and latest version (from the daily update check, System → Device on the unit); shows under Settings → Updates, and **Install** there installs the GitHub release like the unit's own button |
+| IP address, MAC address, Wi-Fi signal | diagnostic sensors | under Diagnostic on the device page; the MAC also links the device to router integrations |
+
+The pressure sensors are sent without HA's "pressure" device class on purpose. With it, HA would show
+them in its unit system's unit (inHg in a US install), and MQTT discovery has no way to suggest mbar.
+Statistics and history graphs work the same. Entities added by firmware before this change keep the unit
+HA picked then: open the entity's settings and set the unit to mbar, or delete the device in HA and
+let it be rediscovered.
 
 State is published once a minute as one retained JSON message, so HA has values right after it restarts.
 The device publishes `online`/`offline` (last will) for availability.
