@@ -1,11 +1,12 @@
 blueprint:
-  name: Barometric Buddy alerts as Home Assistant notifications
+  name: Barometric Buddy alerts as notifications
   description: >
-    Shows a Barometric Buddy's alerts, and optionally its test, "cleared" and system messages (started,
-    firmware updated, sensor lost / back), as Home Assistant
+    Sends a Barometric Buddy's alerts, and optionally its test, "cleared" and system messages (started,
+    firmware updated, sensor lost / back), to phones with the Home Assistant app and/or as Home Assistant
     notifications (the bell in the sidebar). Each rule keeps one notification: a new alert or its
     "cleared" message replaces the previous one instead of piling up.
   domain: automation
+  source_url: https://github.com/mikeneiderhauser/barometric-buddy/blob/main/docs/blueprints/barobuddy-notify.yaml
   input:
     alert_event:
       name: Pressure alert event
@@ -15,6 +16,31 @@ blueprint:
           filter:
             - domain: event
               integration: mqtt
+    phones:
+      name: Phones
+      description: >
+        Phones with the Home Assistant companion app to notify. Leave empty for Home Assistant
+        notifications only.
+      default: []
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: mobile_app
+    critical:
+      name: Critical alerts on phones
+      description: >
+        Alerts from rules with priority 5 sound even in silent mode and Do Not Disturb (iPhone Critical
+        Alert; Android alarm stream). iOS asks once to allow critical alerts for the app.
+      default: false
+      selector:
+        boolean: {}
+    in_ha:
+      name: Also show in Home Assistant
+      description: Keep a notification under the bell in the sidebar too.
+      default: true
+      selector:
+        boolean: {}
     include_tests:
       name: Show test notifications
       description: The "Send test notification" button on the device fires a test event.
@@ -42,6 +68,9 @@ triggers:
     entity_id: !input alert_event
 
 variables:
+  phones: !input phones
+  critical: !input critical
+  in_ha: !input in_ha
   include_tests: !input include_tests
   include_cleared: !input include_cleared
   include_system: !input include_system
@@ -50,6 +79,10 @@ variables:
   note_id: >
     {{ ('barobuddy_' ~ trigger.entity_id ~ '_' ~ (trigger.to_state.attributes.rule | default('test')))
        | slugify }}
+  is_alert: "{{ etype in ['rising', 'falling', 'above', 'below'] }}"
+  loud: "{{ critical and is_alert and (trigger.to_state.attributes.priority | default(0) | int) >= 5 }}"
+  title: "{{ trigger.to_state.attributes.title }}"
+  message: "{{ trigger.to_state.attributes.message }}"
 
 conditions:
   # The entity going unavailable and back (device restart, HA restart) also changes its state
@@ -63,16 +96,55 @@ conditions:
       {{ (etype != 'test' or include_tests) and (etype != 'system' or include_system) }}
 
 actions:
+  # Home Assistant notification (the bell)
   - if:
       - condition: template
-        value_template: "{{ etype == 'cleared' and not include_cleared }}"
+        value_template: "{{ in_ha }}"
     then:
-      - action: persistent_notification.dismiss
-        data:
-          notification_id: "{{ note_id }}"
-    else:
-      - action: persistent_notification.create
-        data:
-          notification_id: "{{ note_id }}"
-          title: "{{ trigger.to_state.attributes.title }}"
-          message: "{{ trigger.to_state.attributes.message }}"
+      - if:
+          - condition: template
+            value_template: "{{ etype == 'cleared' and not include_cleared }}"
+        then:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: "{{ note_id }}"
+        else:
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ note_id }}"
+              title: "{{ title }}"
+              message: "{{ message }}"
+  # Phones: the companion app's notify action is named after the phone (notify.mobile_app_<name>).
+  # The tag makes a newer message for the same rule replace the older one; with "cleared" messages
+  # off, the alert's notification is removed instead.
+  - repeat:
+      for_each: "{{ phones }}"
+      sequence:
+        - variables:
+            svc: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+        - if:
+            - condition: template
+              value_template: "{{ etype == 'cleared' and not include_cleared }}"
+          then:
+            - action: "{{ svc }}"
+              continue_on_error: true  # one phone's failure doesn't stop the others
+              data:
+                message: clear_notification
+                data:
+                  tag: "{{ note_id }}"
+          else:
+            - action: "{{ svc }}"
+              continue_on_error: true  # one phone's failure doesn't stop the others
+              data:
+                title: "{{ title }}"
+                message: "{{ message }}"
+                data: >
+                  {% set d = {'tag': note_id, 'group': 'barobuddy'} %}
+                  {% if loud %}
+                    {% set d = dict(d, push={'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}},
+                                    ttl=0, priority='high', channel='alarm_stream') %}
+                  {% elif is_alert %}
+                    {% set d = dict(d, push={'interruption-level': 'time-sensitive'},
+                                    ttl=0, priority='high') %}
+                  {% endif %}
+                  {{ d }}

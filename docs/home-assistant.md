@@ -101,14 +101,21 @@ start with `[SIM]`), `title` and `message`.
 
 #### Easiest: the blueprint
 
-[`docs/blueprints/barobuddy-notify.yaml`](blueprints/barobuddy-notify.yaml) shows alerts, tests,
-"cleared" and system messages as Home Assistant notifications (the bell in the sidebar). Each rule keeps one
-notification, so a new alert or its "cleared" message replaces the last one. Import it from Settings →
+[`docs/blueprints/barobuddy-notify.yaml`](blueprints/barobuddy-notify.yaml) sends alerts, tests,
+"cleared" and system messages to phones with the Home Assistant app and/or as Home Assistant
+notifications (the bell in the sidebar). Each rule keeps one notification, so a new alert or its
+"cleared" message replaces the last one. Options: **Phones** (any number of companion-app phones),
+**Critical alerts on phones** (priority-5 rules sound in silent mode and Do Not Disturb: iPhone Critical
+Alert, Android alarm stream; other alerts are time-sensitive / high priority), **Also show in Home
+Assistant**, and which message kinds to include. The phone's notify action is taken from its device name
+(`notify.mobile_app_<name>`); if a phone was renamed after the app registered and gets nothing, check
+the action's name under Developer tools → Actions and use the hand-written automation below. Import it from Settings →
 Automations & scenes → Blueprints → Import blueprint with
 `https://github.com/mikeneiderhauser/barometric-buddy/blob/main/docs/blueprints/barobuddy-notify.yaml`
 (or copy it to `/config/blueprints/automation/barobuddy/barobuddy-notify.yaml` on the HA machine and
 reload automations), then **Create automation** from it, pick the unit's Pressure alert entity, save, and press the device's
-**Send test notification**. For phone notifications, use the hand-written automation below.
+**Send test notification**. An automation made from the older version keeps working after you
+re-import (Blueprints → ⋮ → Re-import); edit it to add phones.
 
 #### Or by hand
 
