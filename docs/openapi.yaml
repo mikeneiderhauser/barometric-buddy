@@ -186,6 +186,26 @@ paths:
         (`self: true`); peers are `online` while heard in the last 90 s and dropped after 10 min.
       responses:
         "200": { description: '{"units":[{id,name,host,ip,fw,online,self,age,p,sl,t,h,rate,alert}]}', content: { application/json: { schema: { type: object } } } }
+  /api/crash:
+    get:
+      summary: Last crash report (core dump summary)
+      description: >
+        A crash or a task-watchdog reset (firmware hung) saves a core dump in flash; an update keeps it and
+        the next crash replaces it. Decode the backtrace with the crashing build's ELF (the release's
+        barobuddy-<env>.elf; `elfSha` must match its SHA-256 prefix).
+      responses:
+        "200": { description: '{present, size, valid, task, pc, elfSha, cause, vaddr, backtrace:[..], btCorrupted, reason, runningElfSha}', content: { application/json: { schema: { type: object } } } }
+  /api/crash/dump:
+    get:
+      summary: The raw core dump, for `esp-coredump info_corefile --core-format raw -c <file> <firmware.elf>`
+      responses:
+        "200": { description: core dump, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "404": { description: no core dump saved }
+  /api/crash/clear:
+    post:
+      summary: Erase the saved core dump
+      responses:
+        "200": { description: '{"ok":true}' }
   /api/events:
     get:
       summary: Recent notifications, newest first

@@ -253,6 +253,9 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="actions"><button class="btn sec" id="updcheck">Check for updates</button><button class="btn" id="updinstall" style="display:none">Install</button><a class="btn sec" id="updnotes" target="_blank" rel="noopener" style="display:none">Release notes</a><span class="msg" id="updmsg"></span></div>
  <p class="sub">Or upload <code>.pio/build/<span id="fwenv">esp32s3-n16r8</span>/firmware.bin</code> (the build for this board)</p>
  <div class="actions"><input type="file" id="fw" accept=".bin"><button class="btn" id="fwbtn">Upload</button><span class="msg" id="fwmsg"></span></div></div>
+<div class="card hidden" id="crashcard" style="margin-top:12px"><b>Last crash</b>
+ <p class="sub" id="crashtext"></p>
+ <div class="actions"><a class="btn sec" href="/api/crash/dump">Download crash dump</a><button class="btn sec" id="crashclear">Clear</button><span class="msg" id="crashmsg"></span></div></div>
 <div class="card" style="margin-top:12px"><b>Maintenance</b><p></p>
  <div class="actions"><button class="btn sec" id="rebootbtn">Reboot</button><button class="btn sec" id="clearbtn">Clear history</button><button class="btn danger" id="resetbtn">Factory reset</button><span class="msg" id="maintmsg"></span></div>
  <p class="sub">You can also factory reset by holding the BOOT button for 6 seconds while it's running.</p></div>
@@ -273,7 +276,11 @@ function signed(v,d){return v==null?'--':(v>=0?'+':'')+Number(v).toFixed(d)}
 
 function showTab(t){$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab==t));
  ['dash','rules','conn','system'].forEach(x=>$('#tab-'+x).classList.toggle('hidden',x!=t));
- if(t!='dash'&&!cfgLoaded)loadConfig(); if(t=='dash')drawAll(); if(t=='system'){renderSystem();loadFiles();}}
+ if(t!='dash'&&!cfgLoaded)loadConfig(); if(t=='dash')drawAll(); if(t=='system'){renderSystem();loadFiles();loadCrash();}}
+async function loadCrash(){let c;try{c=await api('/api/crash')}catch(e){return}
+ $('#crashcard').classList.toggle('hidden',!c.present);if(!c.present)return;
+ $('#crashtext').innerHTML=esc((c.reason||'Crash').split('\n')[0])+'<br>Task '+esc(c.task||'?')+', backtrace '+esc((c.backtrace||[]).join(' '))+
+  (c.elfSha&&c.runningElfSha&&!c.runningElfSha.startsWith(c.elfSha)?'<br>From an earlier firmware build ('+esc(c.elfSha)+').':'')}
 $$('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 
 async function api(path,opts){opts=opts||{};if(opts.method&&opts.method!='GET')opts.headers=Object.assign({'X-PM':'1'},opts.headers||{});const r=await fetch(path,opts);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
@@ -553,6 +560,7 @@ function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed
 async function post(path,msgEl,okText){$(msgEl).textContent='...';try{await api(path,{method:'POST'});$(msgEl).textContent=okText}catch(e){$(msgEl).textContent='Failed: '+e.message}}
 $('#testbtn').onclick=()=>{post('/api/test','#testmsg','Sent. Check your phone in a few seconds.');setTimeout(loadStatus,6000)};
 $('#urgentbtn').onclick=()=>{post('/api/test?urgent=1','#testmsg','Urgent test sent (priority 5). Try it with the phone on silent / Do Not Disturb.');setTimeout(loadStatus,6000)};
+$('#crashclear').onclick=async()=>{await post('/api/crash/clear','#crashmsg','Cleared.');loadCrash()};
 $('#rebootbtn').onclick=()=>{if(confirm('Reboot the device?'))post('/api/reboot','#maintmsg','Rebooting...')};
 $('#clearbtn').onclick=()=>{if(confirm('Delete all stored history?'))post('/api/clear-history','#maintmsg','History cleared.')};
 $('#resetbtn').onclick=()=>{if(confirm('Erase everything: settings (Wi-Fi included), rules, history and the saved location, then reboot into setup mode? Download a settings backup and CSV export first if you want to keep them.'))post('/api/factory-reset','#maintmsg','Reset. Connect to the BarometricBuddy setup network.')};

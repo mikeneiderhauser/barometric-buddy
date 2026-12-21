@@ -64,13 +64,28 @@ void addDevice(JsonDocument& d) {
   conn.add(WiFi.macAddress());
 }
 
+// A publish blocks while the socket won't take data: NetworkClient::write waits up to 10 s per message
+// (10 x 1 s select). Discovery sends ~40 messages, so a stalled broker or link once kept the main loop
+// past its 30 s watchdog (core dump: loopTask in NetworkClient::write from publishDiscovery). So after one
+// failure the rest of the batch is skipped and loop() drops the connection (reconnect re-announces);
+// each message that went out feeds the loop watchdog.
+bool pubFailed = false;
+
+bool pub(const char* topic, const char* payload, bool retain) {
+  if (pubFailed || !mqtt.connected()) return false;
+  if (!mqtt.publish(topic, payload, retain)) {
+    Serial.printf("[mqtt] publish failed (%u bytes) to %s\n", (unsigned)strlen(payload), topic);
+    pubFailed = true;
+    return false;
+  }
+  feedLoopWDT();
+  return true;
+}
+
 void publishJson(const String& topic, JsonDocument& d, bool retain) {
   String payload;
   serializeJson(d, payload);
-  if (!mqtt.publish(topic.c_str(), payload.c_str(), retain)) {
-    Serial.printf("[mqtt] publish failed (%u bytes) to %s\n", (unsigned)payload.length(),
-                  topic.c_str());
-  }
+  pub(topic.c_str(), payload.c_str(), retain);
 }
 
 // ---- Settings from Home Assistant (cfg.haCtl) ----
@@ -82,7 +97,7 @@ void publishJson(const String& topic, JsonDocument& d, bool retain) {
 String cfgTopic(const char* comp, const String& key) {
   return prefix + "/" + comp + "/" MQTT_PREFIX "_" + deviceId + "/" + key + "/config";
 }
-void clearEntity(const char* comp, const String& key) { mqtt.publish(cfgTopic(comp, key).c_str(), "", true); }
+void clearEntity(const char* comp, const String& key) { pub(cfgTopic(comp, key).c_str(), "", true); }
 
 void ctlEntity(JsonDocument& d, const String& key, const String& name, const String& cmd) {
   d["name"] = name;
@@ -348,17 +363,17 @@ void publishDiscovery() {
     publishJson(prefix + "/" + e.comp + "/" MQTT_PREFIX "_" + deviceId + "/" + e.key + "/config", d,
                 true);
     // Remove the same entity announced under the name used before the rename
-    mqtt.publish((prefix + "/" + e.comp + "/" OLD_MQTT_PREFIX "_" + deviceId + "/" + e.key + "/config").c_str(), "",
+    pub((prefix + "/" + e.comp + "/" OLD_MQTT_PREFIX "_" + deviceId + "/" + e.key + "/config").c_str(), "",
                  true);
   }
 
   // Remove entities used by earlier firmware
-  mqtt.publish((prefix + "/sensor/" OLD_MQTT_PREFIX "_" + deviceId + "/alert_state/config").c_str(), "", true);
-  mqtt.publish((prefix + "/event/" OLD_MQTT_PREFIX "_" + deviceId + "/alert_event/config").c_str(), "", true);
+  pub((prefix + "/sensor/" OLD_MQTT_PREFIX "_" + deviceId + "/alert_state/config").c_str(), "", true);
+  pub((prefix + "/event/" OLD_MQTT_PREFIX "_" + deviceId + "/alert_event/config").c_str(), "", true);
   if (base == String(MQTT_PREFIX "/") + deviceId) {  // default base: clear the old retained state/status
     String old = String(OLD_MQTT_PREFIX "/") + deviceId;
-    mqtt.publish((old + "/state").c_str(), "", true);
-    mqtt.publish((old + "/status").c_str(), "", true);
+    pub((old + "/state").c_str(), "", true);
+    pub((old + "/status").c_str(), "", true);
   }
 
   // Update entity: installed / latest firmware (from the daily update check), Install button in HA
@@ -534,8 +549,17 @@ void loop() {
 
   if (discoveryPending) {
     discoveryPending = false;
+    pubFailed = false;
     publishDiscovery();
     discoveryAtMs = millis();
+    if (pubFailed) {  // the broker or link stalled: start over on a fresh connection
+      pubFailed = false;
+      Serial.println("[mqtt] discovery interrupted, reconnecting");
+      mqtt.disconnect();
+      isConnected = false;
+      setStatus("send stalled, reconnecting");
+      return;
+    }
     statePending = true;
   }
 

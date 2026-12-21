@@ -359,6 +359,8 @@ the alert topic. Titles include the device id:
 | POST | `/api/file/delete?path=/h/<day>.bin` | yes | delete a history day file (only those) |
 | POST | `/api/reboot`, `/api/clear-history`, `/api/factory-reset` | yes | |
 | GET | `/api/events` | no | recent notifications with each destination's result (`?limit=N`) |
+| GET | `/api/crash` | no | last crash / watchdog report: task, backtrace, reason (`/api/crash/dump` = raw core dump) |
+| POST | `/api/crash/clear` | yes | erase the saved core dump |
 | POST | `/api/events/clear` | yes | empty the notification log |
 | POST | `/update` | yes | firmware upload (multipart) |
 | POST | `/api/sim` | yes | rule simulation: `{"pressure","rate","temp","humidity","minutes"}` (any of the first four) or `{"off":true}` |

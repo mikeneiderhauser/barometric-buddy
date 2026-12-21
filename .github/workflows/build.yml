@@ -80,6 +80,8 @@ jobs:
           mkdir dist
           cp .pio/build/${{ matrix.env }}/firmware.bin dist/barobuddy-${{ matrix.env }}.bin
           cp .pio/build/${{ matrix.env }}/firmware.factory.bin dist/barobuddy-${{ matrix.env }}.factory.bin
+          # Debug symbols: decode a unit's crash report (/api/crash/dump) with the exact build
+          cp .pio/build/${{ matrix.env }}/firmware.elf dist/barobuddy-${{ matrix.env }}.elf
           # checksum for ESPHome's ota.http_request.flash (remote switch from ESPHome)
           (cd dist && md5sum barobuddy-${{ matrix.env }}.bin | cut -d' ' -f1 > barobuddy-${{ matrix.env }}.bin.md5)
           ls -l dist
@@ -115,6 +117,8 @@ jobs:
             echo "**Update:** units check for new releases daily and offer them under *System → Firmware update*."
             echo "To upload by hand, use \`barobuddy-esp32s3-n16r8.bin\` (ESP32-S3 N16R8) or \`barobuddy-esp32dev.bin\`"
             echo "(classic ESP32), not the \`.factory.bin\`."
+            echo
+            echo "The \`.elf\` files are debug symbols for decoding a unit's crash report (\`/api/crash/dump\`)."
           } > release-notes.md
       - uses: softprops/action-gh-release@v3
         with:

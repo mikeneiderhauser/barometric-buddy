@@ -10,6 +10,9 @@
 #include <memory>
 #include <vector>
 #include <sdkconfig.h>
+#include <esp_core_dump.h>
+#include <esp_app_desc.h>
+#include <esp_flash.h>
 
 #include "AlertEngine.h"
 #include "Config.h"
@@ -177,6 +180,68 @@ void sendOk(AsyncWebServerRequest* r, const char* extra = nullptr) {
 void putNum(JsonDocument& d, const char* k, float v, int dec) {
   if (isnan(v)) d[k] = nullptr;
   else d[k] = serialized(String(v, dec));
+}
+
+// ---- Crash report: the core dump the panic handler (crash or task watchdog) wrote to flash ----
+// Summary as JSON (task, PC, backtrace, the crashing build's ELF SHA-256); the raw dump for
+// `esp-coredump info_corefile -c <dump> <firmware.elf>`. An OTA update keeps it; the next crash replaces it.
+void handleCrash(AsyncWebServerRequest* r) {
+  if (!guard(r, false)) return;
+  JsonDocument d;
+#if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH && CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF
+  size_t addr = 0, size = 0;
+  esp_err_t e = esp_core_dump_image_get(&addr, &size);
+  d["present"] = e == ESP_OK;
+  if (e == ESP_OK) {
+    d["size"] = size;
+    d["valid"] = esp_core_dump_image_check() == ESP_OK;
+    std::unique_ptr<esp_core_dump_summary_t> s(new esp_core_dump_summary_t());
+    if (esp_core_dump_get_summary(s.get()) == ESP_OK) {
+      d["task"] = s->exc_task;
+      char hex[11];
+      snprintf(hex, sizeof(hex), "0x%08lx", (unsigned long)s->exc_pc);
+      d["pc"] = hex;
+      d["elfSha"] = (const char*)s->app_elf_sha256;
+#if __XTENSA__
+      d["cause"] = s->ex_info.exc_cause;
+      snprintf(hex, sizeof(hex), "0x%08lx", (unsigned long)s->ex_info.exc_vaddr);
+      d["vaddr"] = hex;
+      JsonArray bt = d["backtrace"].to<JsonArray>();
+      for (uint32_t i = 0; i < s->exc_bt_info.depth && i < 16; i++) {
+        snprintf(hex, sizeof(hex), "0x%08lx", (unsigned long)s->exc_bt_info.bt[i]);
+        bt.add(hex);
+      }
+      d["btCorrupted"] = s->exc_bt_info.corrupted;
+#endif
+    }
+    char reason[160] = "";
+    if (esp_core_dump_get_panic_reason(reason, sizeof(reason)) == ESP_OK) d["reason"] = reason;
+  }
+#else
+  d["present"] = false;
+  d["error"] = "core dump to flash not enabled in this build";
+#endif
+  char me[65];
+  esp_app_get_elf_sha256(me, sizeof(me));
+  d["runningElfSha"] = me;
+  sendJson(r, d);
+}
+
+void handleCrashDump(AsyncWebServerRequest* r) {
+  if (!guard(r, false)) return;
+  size_t addr = 0, size = 0;
+  if (esp_core_dump_image_get(&addr, &size) != ESP_OK || !size) {
+    r->send(404, "application/json", "{\"ok\":false,\"error\":\"no core dump\"}");
+    return;
+  }
+  AsyncWebServerResponse* res = r->beginResponse(
+      "application/octet-stream", size, [addr, size](uint8_t* buf, size_t maxLen, size_t index) -> size_t {
+        size_t n = std::min(maxLen, size - index);
+        if (n > 1024) n = 1024;
+        return esp_flash_read(nullptr, buf, addr + index, n) == ESP_OK ? n : 0;
+      });
+  res->addHeader("Content-Disposition", "attachment; filename=\"barobuddy-" + deviceId + "-coredump.elf\"");
+  r->send(res);
 }
 
 void handleStatus(AsyncWebServerRequest* r) {
@@ -621,6 +686,13 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
     EventLog::json(d["events"].to<JsonArray>(), limit);
     sendJson(r, d);
   });
+  server.on("/api/crash/dump", HTTP_GET, handleCrashDump);  // before /api/crash: routes match by prefix
+  server.on("/api/crash/clear", HTTP_POST, [](AsyncWebServerRequest* r) {
+    if (!guard(r, true)) return;
+    esp_core_dump_image_erase();
+    sendOk(r);
+  });
+  server.on("/api/crash", HTTP_GET, handleCrash);
   server.on("/api/events/clear", HTTP_POST, [](AsyncWebServerRequest* r) {
     if (!guard(r, true)) return;
     EventLog::clear();

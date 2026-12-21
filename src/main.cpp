@@ -257,6 +257,7 @@ void systemMessages() {
     txt += "Restart: " + String(why) + ". ";
     if (!cfg.hideNet) txt += "IP " + WiFi.localIP().toString() + ", Wi-Fi " + String(WiFi.RSSI()) + " dBm. ";
     txt += "Sensor: " + Sensors::describe() + ".";
+    if (abnormal && why[0] != 'b') txt += " Crash report: System tab, or /api/crash on the unit.";
     Notify::system(updated ? "Firmware updated" : "Started", txt, abnormal ? 4 : 2,
                    abnormal ? "warning" : (updated ? "package" : "arrows_counterclockwise"));
   }
