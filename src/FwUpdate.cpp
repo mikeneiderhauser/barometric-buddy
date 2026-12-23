@@ -33,6 +33,8 @@ constexpr uint32_t FIRST_AFTER_MS = 90UL * 1000;         // after Wi-Fi: let "St
 constexpr uint32_t EVERY_MS = 24UL * 60 * 60 * 1000;     // daily
 constexpr uint32_t RETRY_MS = 60UL * 60 * 1000;          // after a failed check
 constexpr int TOO_MANY_REDIRECTS = -1000;               // Get::run, not an HTTPClient code
+constexpr int TRIES = 3;                                // check / install attempts after a connection failure
+constexpr uint32_t TRY_GAP_MS = 20UL * 1000;            // between them
 
 SemaphoreHandle_t mtx = nullptr;
 String status = "not checked yet";
@@ -54,14 +56,21 @@ void setStatus(const String& s) {
   status = s;
 }
 
-// HTTPS with the server checked against trusted roots (unlike ntfy / Geo, this downloads firmware)
-void secure(WiFiClientSecure& c) {
+// HTTPS with the server checked against trusted roots (unlike ntfy / Geo, this downloads firmware).
+// verify = false only for the update check on boards without PSRAM: checking GitHub's certificate chain
+// needs RSA work on top of the TLS buffers, which often doesn't fit their fragmented heap ("X509 - A fatal
+// error ... vrfy callback failed"). The check only reads a version number; the install always verifies.
+void secure(WiFiClientSecure& c, bool verify) {
+  c.setTimeout(15);  // seconds
+  if (!verify) {
+    c.setInsecure();
+    return;
+  }
 #ifdef UPDATE_PINNED_CA
   c.setCACert(UPDATE_CA_PEM);
 #else
   c.setCACertBundle(x509_crt_bundle_start, x509_crt_bundle_end - x509_crt_bundle_start);
 #endif
-  c.setTimeout(15);  // seconds
 }
 
 // One HTTPS GET that follows redirects itself, with a new TLS client per hop: the Arduino core's
@@ -79,13 +88,14 @@ struct Get {
   }
   String location;  // with stopAt: the redirect target that matched it
   String err;       // after a failed connection: why (DNS, TLS error, no TCP connection) and free memory
+  bool verify = true;  // check the server's certificate (see secure())
   // stopAt: return the redirect (its code, target in `location`) once its target contains this
   int run(String url, const char* accept, const char* stopAt = nullptr) {
     location = "";
     for (int hop = 0; hop < 5; hop++) {
       close();
       client.reset(new WiFiClientSecure());
-      secure(*client);
+      secure(*client, verify);
       http.reset(new HTTPClient());
       http->useHTTP10(true);  // no chunked encoding: the body length is known
       http->setTimeout(15000);
@@ -151,36 +161,52 @@ bool chipMatches(const uint8_t* data, size_t len) {
 #endif
 }
 
+// One check: the latest tag from GitHub's redirect, and whether our board's file is in that release.
+// Returns 200 (tag, url, page set), 404 (no release yet), an HTTP code, NO_MEMORY or a connection error (< 0).
+int checkOnce(String& tag, String& url, String& page, String& why) {
+  Lock tls(tlsMutex);  // one TLS connection at a time (Geo, Notify)
+  if (!heapOk(why)) return NO_MEMORY;
+  bool verify = psramFound();  // see secure()
+  Get g;
+  g.verify = verify;
+  int code = g.run(LATEST_URL, nullptr, "/releases/tag/");
+  if (code < 0) why = g.err;
+  if (code >= 300 && code < 400 && g.location.length()) {
+    page = g.location;
+    tag = page.substring(page.indexOf("/releases/tag/") + 14);
+    int q = tag.indexOf('?');
+    if (q >= 0) tag = tag.substring(0, q);
+    code = 200;
+    g.close();  // one TLS connection at a time (heap on boards without PSRAM)
+    // Is our board's file in that release? The download URL redirects to the asset host if so.
+    if (Version::isNewer(tag.c_str(), FW_VERSION)) {
+      Get a;
+      a.verify = verify;
+      int ac = a.run(String(DL_BASE) + tag + "/" + ASSET, nullptr, "://");
+      if (ac < 0) why = a.err;
+      if (ac >= 300 && ac < 400) url = String(DL_BASE) + tag + "/" + ASSET;
+      else if (ac != 404) code = ac;  // couldn't tell: report it, retry later
+    }
+  } else if (code == 200) {
+    code = 404;  // no redirect: the repo has no release yet
+  }
+  return code;
+}
+
 void checkTask(void*) {
-  int code;
+  int code = 0;
   bool ok = false;
   String msg, tag, url, page, why;
-  {
-    Lock tls(tlsMutex);  // one TLS connection at a time (Geo, Notify)
-    if (!heapOk(why)) code = NO_MEMORY;
-    else {
-    Get g;
-    code = g.run(LATEST_URL, nullptr, "/releases/tag/");
-    if (code < 0) why = g.err;
-    if (code >= 300 && code < 400 && g.location.length()) {
-      page = g.location;
-      tag = page.substring(page.indexOf("/releases/tag/") + 14);
-      int q = tag.indexOf('?');
-      if (q >= 0) tag = tag.substring(0, q);
-      code = 200;
-      g.close();  // one TLS connection at a time (heap on boards without PSRAM)
-      // Is our board's file in that release? The download URL redirects to the asset host if so.
-      if (Version::isNewer(tag.c_str(), FW_VERSION)) {
-        Get a;
-        int ac = a.run(String(DL_BASE) + tag + "/" + ASSET, nullptr, "://");
-        if (ac < 0) why = a.err;
-        if (ac >= 300 && ac < 400) url = String(DL_BASE) + tag + "/" + ASSET;
-        else if (ac != 404) code = ac;  // couldn't tell: report it, retry later
-      }
-    } else if (code == 200) {
-      code = 404;  // no redirect: the repo has no release yet
+  // connection failures and short memory are often passing on a board without PSRAM: try again soon
+  for (int t = 1; t <= TRIES; t++) {
+    if (t > 1) {
+      Serial.printf("[upd] check failed (%s), try %d of %d in %lu s\n", why.c_str(), t, TRIES, TRY_GAP_MS / 1000);
+      setStatus("checking (try " + String(t) + " of " + String(TRIES) + ")");
+      delay(TRY_GAP_MS);
     }
-    }
+    tag = url = page = why = "";
+    code = checkOnce(tag, url, page, why);
+    if (code >= 0) break;  // an answer (or NO_MEMORY's -1000 < 0: retried too)
   }
 
   if (code == 200) {
@@ -219,6 +245,54 @@ void checkTask(void*) {
   vTaskDelete(nullptr);
 }
 
+// One install attempt. Returns true if a failure is worth another try (connection, memory, download
+// stopped), false on success or a failure that would repeat (wrong file, image check).
+bool installOnce(const String& url, String& err) {
+  Lock tls(tlsMutex);  // one TLS connection at a time (Geo, Notify)
+  if (!heapOk(err)) return true;
+  Get g;  // always verified: this downloads firmware
+  int code = g.run(url, nullptr);  // github.com redirects to the asset host
+  HTTPClient& http = *g.http;
+  int total = http.getSize();
+  bool retry = false;
+  if (code != 200) {
+    err = code < 0 && g.err.length() ? g.err : codeText(code);
+    retry = code < 0;
+  } else if (total <= 0) {
+    err = "unknown size";
+  } else if (!Update.begin(total, U_FLASH)) {
+    err = String("can't start: ") + Update.errorString();
+  } else {
+    NetworkClient* s = http.getStreamPtr();
+    static uint8_t buf[4096];
+    int got = 0;
+    uint32_t lastData = millis();
+    while (got < total && err.isEmpty()) {
+      size_t avail = s->available();
+      if (!avail) {
+        if (!http.connected() || millis() - lastData > 20000) {
+          err = "download stopped";
+          retry = true;
+        } else delay(5);
+        continue;
+      }
+      int n = s->readBytes(buf, avail < sizeof(buf) ? avail : sizeof(buf));
+      if (n <= 0) continue;
+      if (got == 0 && !chipMatches(buf, n)) err = "the release file isn't firmware for this board";
+      else if (Update.write(buf, n) != (size_t)n) err = String("write failed: ") + Update.errorString();
+      got += n;
+      lastData = millis();
+      g_otaLastMs = lastData;  // status LED shows the update
+      Lock l(mtx);
+      progress = (int)((int64_t)got * 100 / total);
+    }
+    if (err.isEmpty() && !Update.end(true)) err = String("image check failed: ") + Update.errorString();
+    if (err.length() && Update.isRunning()) Update.abort();
+  }
+  http.end();
+  return err.length() && retry;
+}
+
 void installTask(void*) {
   String url;
   {
@@ -228,46 +302,18 @@ void installTask(void*) {
   }
   String err;
   Serial.printf("[upd] installing %s\n", url.c_str());
-  {
-    Lock tls(tlsMutex);  // one TLS connection at a time (Geo, Notify)
-    if (heapOk(err)) {
-    Get g;
-    int code = g.run(url, nullptr);  // github.com redirects to the asset host
-    HTTPClient& http = *g.http;
-    int total = http.getSize();
-    if (code != 200) {
-      err = code < 0 && g.err.length() ? g.err : codeText(code);
-    } else if (total <= 0) {
-      err = "unknown size";
-    } else if (!Update.begin(total, U_FLASH)) {
-      err = String("can't start: ") + Update.errorString();
-    } else {
-      NetworkClient* s = http.getStreamPtr();
-      static uint8_t buf[4096];
-      int got = 0;
-      uint32_t lastData = millis();
-      while (got < total && err.isEmpty()) {
-        size_t avail = s->available();
-        if (!avail) {
-          if (!http.connected() || millis() - lastData > 20000) err = "download stopped";
-          else delay(5);
-          continue;
-        }
-        int n = s->readBytes(buf, avail < sizeof(buf) ? avail : sizeof(buf));
-        if (n <= 0) continue;
-        if (got == 0 && !chipMatches(buf, n)) err = "the release file isn't firmware for this board";
-        else if (Update.write(buf, n) != (size_t)n) err = String("write failed: ") + Update.errorString();
-        got += n;
-        lastData = millis();
-        g_otaLastMs = lastData;  // status LED shows the update
+  for (int t = 1; t <= TRIES; t++) {
+    if (t > 1) {
+      Serial.printf("[upd] install failed (%s), try %d of %d in %lu s\n", err.c_str(), t, TRIES, TRY_GAP_MS / 1000);
+      setStatus("installing (try " + String(t) + " of " + String(TRIES) + ")");
+      {
         Lock l(mtx);
-        progress = (int)((int64_t)got * 100 / total);
+        progress = 0;
       }
-      if (err.isEmpty() && !Update.end(true)) err = String("image check failed: ") + Update.errorString();
-      if (err.length() && Update.isRunning()) Update.abort();
+      delay(TRY_GAP_MS);
     }
-    http.end();
-    }
+    err = "";
+    if (!installOnce(url, err)) break;
   }
   if (err.isEmpty()) {
     Serial.println("[upd] installed, restarting");

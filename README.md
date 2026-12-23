@@ -53,7 +53,10 @@ GitHub for the latest release of this repository. When it's newer than the runni
 one *Update available* system message per release and shows a banner; **Install** under System → Firmware
 update downloads `barobuddy-<env>.bin` from the release and restarts. Nothing installs by itself. The
 download is checked against trusted root certificates (the ESP-IDF CA bundle; building with
-`-DUPDATE_PINNED_CA` uses a few pinned roots from `src/update_ca.h` instead, for a board short of flash). A build without a version tag
+`-DUPDATE_PINNED_CA` uses a few pinned roots from `src/update_ca.h` instead, for a board short of flash).
+On boards without PSRAM (classic ESP32) the *check* skips the certificate check: verifying GitHub's
+certificate chain often doesn't fit their memory, and the check only reads a version number. The install
+is always verified. A check or install that fails to connect tries again twice, 20 seconds apart. A build without a version tag
 (`git describe` gives only a hash) never offers an update. Fork? Set `-DUPDATE_REPO='"owner/name"'`.
 
 The tooling follows net2rf-led: `tools/version.py` (version from `git describe`), `tools/embed_ui.py`

@@ -3,6 +3,15 @@
 The release workflow copies the section for each tag into its GitHub release. Add a section here before
 tagging (`## vX.Y.Z`, newest first).
 
+## v0.1.12
+
+- **Update check on classic ESP32 boards (no PSRAM):** the check no longer verifies GitHub's certificate.
+  Verifying it needs more memory than these boards often have free, so checks failed at random ("X509 - A
+  fatal error occurred"). The check only reads the latest version number; the install still verifies the
+  certificate, so a spoofed server can't install anything.
+- **Retries:** an update check or install that can't connect, or is short of memory, tries again twice,
+  20 seconds apart.
+
 ## v0.1.11
 
 - **Home Assistant:** the *Update check* sensor follows the unit again on units that ran 0.1.8. HA kept

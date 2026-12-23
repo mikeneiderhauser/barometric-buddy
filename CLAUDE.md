@@ -197,7 +197,9 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
    no connection plus the largest internal heap block (status `heapMax` too); a failed install sends an "Update failed"
    system message (reason, free heap, largest block); Install button →
    `/api/update/install` streams `barobuddy-<FW_ENV>.bin` into `Update`. TLS verified against the IDF CA bundle
-   (`x509_crt_bundle`, ~69 KB) on both boards; `-DUPDATE_PINNED_CA` switches to the pinned roots in
+   (`x509_crt_bundle`, ~69 KB) on both boards, except the check without PSRAM (0.1.12: `setInsecure`; the chain
+   verify's RSA work often failed on a fragmented classic-ESP32 heap with "X509 - A fatal error"; the install
+   stays verified). Check and install retry connection / memory failures (`TRIES` 3, 20 s apart); `-DUPDATE_PINNED_CA` switches to the pinned roots in
    `src/update_ca.h` (opt-in, for a board short of flash; regenerate from certifi if GitHub changes CA). Untagged builds never offer updates. Install tested end to end 2026-12-16 (0.0.9 → v0.1.0).
    `FwUpdate.cpp` `Get` follows redirects itself with a new `WiFiClientSecure` per hop: the core's client
    loses the CA bundle after its first connection ("No CA Chain is set"), so HTTPClient's own redirect
