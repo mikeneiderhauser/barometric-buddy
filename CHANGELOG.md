@@ -3,6 +3,11 @@
 The release workflow copies the section for each tag into its GitHub release. Add a section here before
 tagging (`## vX.Y.Z`, newest first).
 
+## v0.1.13
+
+- **Update links go to the Firmware update card:** the dashboard banner and the ntfy *Update available*
+  notification open the System tab at *Firmware update* (also `http://<unit>/#update`).
+
 ## v0.1.12
 
 - **Update check on classic ESP32 boards (no PSRAM):** the check no longer verifies GitHub's certificate.

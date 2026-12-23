@@ -124,7 +124,8 @@ void task(void*) {
       // Tapping the notification opens the dashboard (works when the phone is on the same network)
       // With "hide network details" the link uses the mDNS name instead of the IP address
       if (WiFi.status() == WL_CONNECTED)
-        d["click"] = "http://" + (cfg.hideNet ? Net::hostname() + ".local" : WiFi.localIP().toString()) + "/";
+        d["click"] = "http://" + (cfg.hideNet ? Net::hostname() + ".local" : WiFi.localIP().toString()) + "/" +
+                     (sys && !strcmp(ev.rule, "Update available") ? "#update" : "");  // opens the firmware card
       JsonArray tags = d["tags"].to<JsonArray>();
       if (sys || ev.kind == AlertKind::Summary) tags.add(ev.tag[0] ? ev.tag : "information_source");
       else if (ev.kind == AlertKind::Cleared) tags.add("white_check_mark");
