@@ -433,6 +433,8 @@ void publishDiscovery() {
     u["entity_category"] = "diagnostic";
     u["icon"] = "mdi:cloud-check-outline";
     u["state_topic"] = base + "/update_check";
+    // explicit: HA keeps an entity's old value_template when a newer config just leaves it out (0.1.8 had one)
+    u["value_template"] = "{{ value }}";
     u["availability_topic"] = avail;
     addDevice(u);
     publishJson(cfgTopic("sensor", "update_check"), u, true);
