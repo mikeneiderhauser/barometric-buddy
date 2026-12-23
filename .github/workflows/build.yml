@@ -104,22 +104,16 @@ jobs:
           pattern: firmware-*   # not the Pages site artifact
           merge-multiple: true
       - name: Release notes
+        # tools/release_notes.sh and CHANGELOG.md at this tag, read through the API (no checkout in this job)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          pages="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
-          {
-            echo "## Install"
-            echo
-            echo "**New unit:** follow the [quick start guide](https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/quick-start.md):"
-            echo "install with the [browser flasher]($pages) (Chrome or Edge), or"
-            echo "\`python -m esptool write-flash 0x0 barobuddy-<board>.factory.bin\`."
-            echo
-            echo "**Update:** units check for new releases daily and offer them under *System → Firmware update*."
-            echo "To upload by hand, use \`barobuddy-esp32s3-n16r8.bin\` (ESP32-S3 N16R8) or \`barobuddy-esp32dev.bin\`"
-            echo "(classic ESP32), not the \`.factory.bin\`."
-            echo
-            echo "The \`.elf\` files are debug symbols for decoding a unit's crash report (\`/api/crash/dump\`)."
-          } > release-notes.md
+          get() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
+                    "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/$1?ref=${GITHUB_REF_NAME}"; }
+          get tools/release_notes.sh > release_notes.sh
+          get CHANGELOG.md > CHANGELOG.md || : > CHANGELOG.md
+          bash release_notes.sh "$GITHUB_REF_NAME" CHANGELOG.md "$GITHUB_REPOSITORY" > release-notes.md
+          cat release-notes.md
       - uses: softprops/action-gh-release@v3
         with:
           files: dist/*

@@ -8,6 +8,7 @@ automation. Units get deployed at other people's houses, so remote recovery (set
 update check) matters.
 
 README.md is the user-facing documentation: wiring, setup, HA, rule format, API. Keep it in sync.
+CHANGELOG.md: add a `## vX.Y.Z` section before tagging; the release workflow copies it into the GitHub release.
 `docs/quick-start.md` is the short setup guide for whoever installs a unit (linked from the README, the
 flasher page and release notes); keep it short and in step with the UI.
 

@@ -1,0 +1,37 @@
+# Rewrite the notes of existing GitHub releases from CHANGELOG.md on main (Actions tab -> Release notes ->
+# Run workflow). New releases get their notes from build.yml; this is for backfilling or fixing them.
+name: Release notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Tags to update, space-separated (e.g. v0.1.10 v0.1.11), or all"
+        required: true
+        default: all
+
+permissions:
+  contents: write
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          get() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
+                    "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/$1?ref=main"; }
+          get tools/release_notes.sh > release_notes.sh
+          get CHANGELOG.md > CHANGELOG.md
+          if [ "$TAGS" = all ]; then TAGS=$(grep -o '^## v[0-9][0-9.]*' CHANGELOG.md | cut -c4-); fi
+          for t in $TAGS; do
+            if ! gh release view "$t" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "skip $t: no such release"; continue
+            fi
+            bash release_notes.sh "$t" CHANGELOG.md "$GITHUB_REPOSITORY" > notes.md
+            gh release edit "$t" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            echo "updated $t"
+          done
