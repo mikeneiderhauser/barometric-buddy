@@ -9,11 +9,14 @@
 #include <time.h>
 
 #include <memory>
+#include <algorithm>
 #include <vector>
 #include <sdkconfig.h>
 #include <esp_core_dump.h>
 #include <esp_app_desc.h>
 #include <esp_flash.h>
+#include <esp_ota_ops.h>
+#include <esp_partition.h>
 
 #include "AlertEngine.h"
 #include "Config.h"
@@ -186,6 +189,55 @@ void putNum(JsonDocument& d, const char* k, float v, int dec) {
 // ---- Crash report: the core dump the panic handler (crash or task watchdog) wrote to flash ----
 // Summary as JSON (task, PC, backtrace, the crashing build's ELF SHA-256); the raw dump for
 // `esp-coredump info_corefile -c <dump> <firmware.elf>`. An OTA update keeps it; the next crash replaces it.
+// Partition table, read-only: tells a unit switched from ESPHome (60 KB file system, no core dump partition)
+// from one flashed with this firmware's own table.
+void handlePartitions(AsyncWebServerRequest* r) {
+  if (!guard(r, false)) return;
+  struct Part {
+    const char* label;
+    uint32_t addr, size;
+  };
+  // ESPHome's 4 MB table (Arduino framework) and this firmware's partitions_4mb.csv
+  static const Part ESPHOME[] = {{"nvs", 0x9000, 0x5000},      {"otadata", 0xE000, 0x2000},
+                                 {"app0", 0x10000, 0x1C0000},  {"app1", 0x1D0000, 0x1C0000},
+                                 {"eeprom", 0x390000, 0x1000}, {"spiffs", 0x391000, 0xF000}};
+  static const Part OURS_4MB[] = {{"nvs", 0x9000, 0x5000},       {"otadata", 0xE000, 0x2000},
+                                  {"app0", 0x10000, 0x1C0000},   {"app1", 0x1D0000, 0x1C0000},
+                                  {"spiffs", 0x390000, 0x60000}, {"coredump", 0x3F0000, 0x10000}};
+  JsonDocument d;
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  if (run) d["running"] = run->label;
+  std::vector<Part> have;
+  JsonArray a = d["partitions"].to<JsonArray>();
+  esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+  for (; it; it = esp_partition_next(it)) {
+    const esp_partition_t* p = esp_partition_get(it);
+    JsonObject o = a.add<JsonObject>();
+    o["label"] = p->label;
+    o["type"] = p->type == ESP_PARTITION_TYPE_APP ? "app" : "data";
+    o["subtype"] = p->subtype;
+    char hex[12];
+    snprintf(hex, sizeof(hex), "0x%lX", (unsigned long)p->address);
+    o["addr"] = hex;
+    o["size"] = p->size;
+    have.push_back({p->label, p->address, p->size});
+  }
+  esp_partition_iterator_release(it);
+  std::sort(have.begin(), have.end(), [](const Part& x, const Part& y) { return x.addr < y.addr; });
+  auto same = [&](const Part* want, size_t n) {
+    if (have.size() != n) return false;
+    for (size_t i = 0; i < n; i++)
+      if (strcmp(have[i].label, want[i].label) || have[i].addr != want[i].addr || have[i].size != want[i].size)
+        return false;
+    return true;
+  };
+  d["layout"] = same(ESPHOME, 6) ? "esphome" : same(OURS_4MB, 6) ? "barobuddy-4mb" : "other";
+  uint32_t flash = 0;
+  esp_flash_get_size(nullptr, &flash);
+  d["flash"] = flash;
+  sendJson(r, d);
+}
+
 void handleCrash(AsyncWebServerRequest* r) {
   if (!guard(r, false)) return;
   JsonDocument d;
@@ -688,6 +740,7 @@ access, read the raw <a href="/api/openapi.yaml">openapi.yaml</a> instead.</p></
     EventLog::json(d["events"].to<JsonArray>(), limit);
     sendJson(r, d);
   });
+  server.on("/api/partitions", HTTP_GET, handlePartitions);
   server.on("/api/crash/dump", HTTP_GET, handleCrashDump);  // before /api/crash: routes match by prefix
   server.on("/api/crash/clear", HTTP_POST, [](AsyncWebServerRequest* r) {
     if (!guard(r, true)) return;

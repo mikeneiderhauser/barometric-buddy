@@ -31,6 +31,8 @@ int postJson(const String& url, const String& body, const String& bearer) {
   } else {
     client.reset(new WiFiClient());
   }
+  std::unique_ptr<Lock> tls;
+  if (url.startsWith("https://")) tls.reset(new Lock(tlsMutex));  // one TLS connection at a time
   HTTPClient http;
   if (!http.begin(*client, url)) return -1;
   http.setTimeout(10000);

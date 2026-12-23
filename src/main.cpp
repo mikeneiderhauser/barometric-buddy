@@ -35,6 +35,7 @@
 #include "WebUI.h"
 
 SemaphoreHandle_t fsMutex = nullptr;
+SemaphoreHandle_t tlsMutex = nullptr;
 SemaphoreHandle_t cfgMutex = nullptr;
 LiveData live;
 volatile bool g_requestReboot = false;
@@ -361,6 +362,7 @@ void setup() {
 
   fsMutex = xSemaphoreCreateMutex();
   cfgMutex = xSemaphoreCreateMutex();
+  tlsMutex = xSemaphoreCreateMutex();
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
 
   if (!LittleFS.begin(true)) Serial.println("[main] LittleFS mount failed");

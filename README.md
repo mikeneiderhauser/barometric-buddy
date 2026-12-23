@@ -366,6 +366,7 @@ the alert topic. Titles include the device id:
 | GET | `/api/events` | no | recent notifications with each destination's result (`?limit=N`) |
 | GET | `/api/crash` | no | last crash / watchdog report: task, backtrace, reason (`/api/crash/dump` = raw core dump) |
 | POST | `/api/crash/clear` | yes | erase the saved core dump |
+| GET | `/api/partitions` | no | partition table, running app slot, and `layout`: `esphome` (switched from ESPHome: 60 KB file system, no crash reports), `barobuddy-4mb` or `other` |
 | POST | `/api/events/clear` | yes | empty the notification log |
 | POST | `/update` | yes | firmware upload (multipart) |
 | POST | `/api/sim` | yes | rule simulation: `{"pressure","rate","temp","humidity","minutes"}` (any of the first four) or `{"off":true}` |

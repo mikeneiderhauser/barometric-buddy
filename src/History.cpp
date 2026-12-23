@@ -14,7 +14,9 @@ namespace {
 // 1-minute records kept in RAM: 48 h (~46 KB) in PSRAM, or 24 h (~23 KB) on boards without PSRAM
 // (classic ESP32). Older data is read from the day files, so only the RAM footprint changes.
 constexpr size_t RING_CAP_PSRAM = 2880;
-constexpr size_t RING_CAP_NO_PSRAM = 1440;
+// Without PSRAM the ring is in the heap, where a TLS connection needs ~40 KB in one piece: keep only what
+// rates need (rule windows up to 6 h); charts and the daily summary read older minutes from flash.
+constexpr size_t RING_CAP_NO_PSRAM = 400;
 constexpr const char* DIR = "/h";
 
 size_t ringCap = 0;  // set in begin()
@@ -216,10 +218,8 @@ bool computeRate(uint32_t now, uint16_t windowMin, float& rate) {
 
 Stats stats(uint32_t fromT, uint32_t toT) {
   Stats s;
-  Lock l(dataMutex);
-  for (size_t i = 0; i < cnt; i++) {
-    const HistRec& r = at(i);
-    if (r.t < fromT || r.t > toT) continue;
+  auto addRec = [&](const HistRec& r) {
+    if (r.t < fromT || r.t > toT) return;
     s.n++;
     if (!isnan(r.p)) {
       if (isnan(s.pMin) || r.p < s.pMin) { s.pMin = r.p; s.pMinT = r.t; }
@@ -233,7 +233,21 @@ Stats stats(uint32_t fromT, uint32_t toT) {
       if (isnan(s.hMin) || r.rh < s.hMin) s.hMin = r.rh;
       if (isnan(s.hMax) || r.rh > s.hMax) s.hMax = r.rh;
     }
+  };
+  uint32_t ringOldest = UINT32_MAX;
+  {
+    Lock l(dataMutex);
+    if (cnt) ringOldest = at(0).t;
   }
+  if (fromT < ringOldest) {  // older minutes from flash (the ring is short without PSRAM)
+    uint32_t endT = ringOldest == UINT32_MAX ? toT : (ringOldest - 1 < toT ? ringOldest - 1 : toT);
+    for (uint32_t day = fromT / 86400; day <= endT / 86400; day++)
+      readDay(day, [&](const HistRec& r) {
+        if (r.t < ringOldest) addRec(r);
+      });
+  }
+  Lock l(dataMutex);
+  for (size_t i = 0; i < cnt; i++) addRec(at(i));
   return s;
 }
 

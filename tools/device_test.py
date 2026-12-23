@@ -106,6 +106,10 @@ def read_only(d):
           f"{len(ev or [])} shown")
     check("status: evSeq", isinstance(s.get("evSeq"), int))
 
+    pt = d.json("/api/partitions")
+    check("partitions: running slot and layout", pt.get("running") in ("app0", "app1") and pt.get("layout")
+          and any(p.get("type") == "app" for p in pt.get("partitions", [])), f"{pt.get('running')}, {pt.get('layout')}")
+
     status, raw, _ = d.request("GET", "/api/export.csv?days=1")
     first = raw.split(b"\n", 1)[0].decode(errors="replace")
     check("export.csv: header", status == 200 and first.startswith("epoch,") and "pressure_mbar" in first, first)

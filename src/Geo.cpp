@@ -18,6 +18,7 @@ constexpr uint32_t REFRESH_MS = 7UL * 24 * 60 * 60 * 1000;  // weekly
 constexpr float MAX_ACC_FOR_ELEV = 2000;                     // m; coarser fixes don't set altitude
 constexpr const char* WX_URL = "https://api.open-meteo.com/v1/forecast";
 constexpr uint32_t WX_EVERY_MS = 30UL * 60 * 1000;            // weather-model comparison, every 30 min
+constexpr uint32_t WX_EVERY_NO_PSRAM_MS = 3UL * 60 * 60 * 1000;  // every 3 h without PSRAM (heap)
 
 SemaphoreHandle_t mtx = nullptr;
 float lat = NAN, lon = NAN, acc = NAN, elev = NAN;
@@ -41,6 +42,7 @@ void setStatus(const String& s) {
 }
 
 int httpsRequest(const String& url, const String* body, String& resp) {
+  Lock tls(tlsMutex);  // one TLS connection at a time
   WiFiClientSecure client;
   client.setInsecure();  // public data both ways; same trade-off as ntfy
   HTTPClient http;
@@ -215,7 +217,7 @@ void loop() {
     Lock l(mtx);
     haveLoc = !isnan(lat);
   }
-  if (haveLoc && !requested && now - wifiUpMs > 40000 && (!wxLastTryMs || now - wxLastTryMs > WX_EVERY_MS)) {
+  if (haveLoc && !requested && now - wifiUpMs > 40000 && (!wxLastTryMs || now - wxLastTryMs > (psramFound() ? WX_EVERY_MS : WX_EVERY_NO_PSRAM_MS))) {
     wxLastTryMs = now;
     running = true;
     if (xTaskCreatePinnedToCore(wxTask, "wx", 8192, nullptr, 1, nullptr, 0) != pdPASS) running = false;

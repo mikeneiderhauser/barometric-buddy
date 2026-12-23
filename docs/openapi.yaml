@@ -202,6 +202,15 @@ paths:
       responses:
         "200": { description: core dump, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
         "404": { description: no core dump saved }
+  /api/partitions:
+    get:
+      summary: Partition table (read-only)
+      description: >
+        Every partition with label, type, subtype, address and size, the running app slot, the flash size,
+        and `layout`: `esphome` (ESPHome's 4 MB table: 60 KB file system, no core dump partition, as on a unit
+        switched from ESPHome), `barobuddy-4mb` (this firmware's classic ESP32 table) or `other`.
+      responses:
+        "200": { description: '{"running":"app1","layout":"esphome","flash":4194304,"partitions":[{label,type,subtype,addr,size}]}', content: { application/json: { schema: { type: object } } } }
   /api/crash/clear:
     post:
       summary: Erase the saved core dump

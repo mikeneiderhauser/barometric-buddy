@@ -128,6 +128,20 @@ String codeText(int code) {
   return code < 0 ? String(HTTPClient::errorToString(code)) : "HTTP " + String(code);
 }
 
+constexpr int NO_MEMORY = -1000;
+
+// Without PSRAM a TLS connection competes with everything else for the heap; when memory is this short
+// the connection would fail anyway (and an allocation failure in mbedTLS can take the unit down), so say so.
+bool heapOk(String& why) {
+  if (psramFound()) return true;
+  size_t freeB = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (freeB >= 50 * 1024 && big >= 24 * 1024) return true;
+  why = "not enough free memory for a GitHub connection (free " + String(freeB / 1024) + " KB, largest block " +
+        String(big / 1024) + " KB); will retry";
+  return false;
+}
+
 bool chipMatches(const uint8_t* data, size_t len) {
 #ifdef CONFIG_IDF_FIRMWARE_CHIP_ID
   if (len < 14 || data[0] != 0xE9) return false;
@@ -142,6 +156,9 @@ void checkTask(void*) {
   bool ok = false;
   String msg, tag, url, page, why;
   {
+    Lock tls(tlsMutex);  // one TLS connection at a time (Geo, Notify)
+    if (!heapOk(why)) code = NO_MEMORY;
+    else {
     Get g;
     code = g.run(LATEST_URL, nullptr, "/releases/tag/");
     if (code < 0) why = g.err;
@@ -162,6 +179,7 @@ void checkTask(void*) {
       }
     } else if (code == 200) {
       code = 404;  // no redirect: the repo has no release yet
+    }
     }
   }
 
@@ -188,6 +206,8 @@ void checkTask(void*) {
     checkedEpoch = timeValid() ? nowEpoch() : 0;
   } else if (code == 403 || code == 429) {
     msg = "GitHub rate limit, will retry";
+  } else if (code == NO_MEMORY) {
+    msg = why;
   } else if (msg.isEmpty()) {
     msg = code < 0 ? "could not reach GitHub (" + (why.length() ? why : codeText(code)) + ")"
                    : "GitHub answered HTTP " + String(code);
@@ -209,6 +229,8 @@ void installTask(void*) {
   String err;
   Serial.printf("[upd] installing %s\n", url.c_str());
   {
+    Lock tls(tlsMutex);  // one TLS connection at a time (Geo, Notify)
+    if (heapOk(err)) {
     Get g;
     int code = g.run(url, nullptr);  // github.com redirects to the asset host
     HTTPClient& http = *g.http;
@@ -245,6 +267,7 @@ void installTask(void*) {
       if (err.length() && Update.isRunning()) Update.abort();
     }
     http.end();
+    }
   }
   if (err.isEmpty()) {
     Serial.println("[upd] installed, restarting");

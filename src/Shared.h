@@ -56,6 +56,9 @@ static constexpr uint32_t SAMPLE_INTERVAL_MS = 10000;      // sensor read
 // ---- Locks ----
 extern SemaphoreHandle_t fsMutex;   // LittleFS access
 extern SemaphoreHandle_t cfgMutex;  // cfg String fields
+// One TLS connection at a time (FwUpdate, Geo, Notify): each needs ~40 KB of heap, which a board without
+// PSRAM can't spare twice. Outermost lock: take it before fs / cfg, never while holding them.
+extern SemaphoreHandle_t tlsMutex;
 
 class Lock {
  public:
