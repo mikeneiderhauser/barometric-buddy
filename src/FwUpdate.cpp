@@ -276,7 +276,8 @@ void startTask(TaskFunction_t fn, const char* name) {
   if (xTaskCreatePinnedToCore(fn, name, 10240, nullptr, 1, nullptr, 0) != pdPASS) {
     running = false;
     inst = false;
-    setStatus("could not start");
+    setStatus("could not start (largest free memory block " +
+              String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024) + " KB)");
   }
 }
 

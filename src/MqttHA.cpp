@@ -27,6 +27,7 @@ volatile bool isConnected = false;
 bool discoveryPending = false;
 bool statePending = false;
 bool installRequested = false;  // HA's update entity pressed Install (handled in loop)
+String lastCheckStatus;          // last update check result sent (<base>/update_check)
 String lastUpdateState;          // last firmware state sent (re-sent only when it changes)
 uint32_t lastUpdateCheckMs = 0;
 bool allowCtl = true;            // cfg.haCtl: settings, restart and install from Home Assistant
@@ -431,8 +432,7 @@ void publishDiscovery() {
     u["has_entity_name"] = true;
     u["entity_category"] = "diagnostic";
     u["icon"] = "mdi:cloud-check-outline";
-    u["state_topic"] = base + "/update";
-    u["value_template"] = "{{ value_json.status | default('') }}";
+    u["state_topic"] = base + "/update_check";
     u["availability_topic"] = avail;
     addDevice(u);
     publishJson(cfgTopic("sensor", "update_check"), u, true);
@@ -506,9 +506,6 @@ String updateState() {
   d["title"] = PRODUCT_NAME;
   if (o["url"].is<const char*>()) d["release_url"] = o["url"];
   d["in_progress"] = FwUpdate::installing();
-  String st = o["status"] | "";
-  if (st.length() > 250) st = st.substring(0, 250);  // HA sensor states are capped at 255 characters
-  d["status"] = st;
   String out;
   serializeJson(d, out);
   return out;
@@ -651,7 +648,17 @@ void loop() {
   if (millis() - lastUpdateCheckMs > 5000 || lastUpdateState.isEmpty()) {
     lastUpdateCheckMs = millis();
     String u = updateState();
-    if (u != lastUpdateState && mqtt.publish((base + "/update").c_str(), u.c_str(), true)) lastUpdateState = u;
+    if (u != lastUpdateState && mqtt.publish((base + "/update").c_str(), u.c_str(), true)) {
+      if (lastUpdateState.isEmpty()) lastCheckStatus = "";  // (re)connected: send the check's result too
+      lastUpdateState = u;
+    }
+    // the check's result on a topic of its own: HA's update entity rejects any key it doesn't know
+    JsonDocument s;
+    JsonObject o = s.to<JsonObject>();
+    FwUpdate::statusJson(o);
+    String st = o["status"] | "";
+    if (st.length() > 250) st = st.substring(0, 250);  // HA sensor states are capped at 255 characters
+    if (st != lastCheckStatus && mqtt.publish((base + "/update_check").c_str(), st.c_str(), true)) lastCheckStatus = st;
   }
 
   if (statePending) {
