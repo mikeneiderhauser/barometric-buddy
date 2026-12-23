@@ -5,6 +5,7 @@
 #include <LittleFS.h>
 #include <Update.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <time.h>
 
 #include <memory>
@@ -300,6 +301,7 @@ void handleStatus(AsyncWebServerRequest* r) {
   d["evSeq"] = EventLog::seq();
   d["led"] = Led::stateName();
   d["heap"] = ESP.getFreeHeap();
+  d["heapMax"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);  // a TLS connection needs ~40 KB in one piece
   d["psram"] = ESP.getFreePsram();
   d["histRam"] = History::ramCount();
   d["histPending"] = History::pendingCount();
@@ -624,12 +626,12 @@ void handleSim(AsyncWebServerRequest* r) {
     return v;
   };
   bool bad = false;
-  float p = val("pressure", 800, 1100, bad), rate = val("rate", -50, 50, bad), t = val("temp", -40, 85, bad),
+  float p = val("pressure", 300, 1100, bad), rate = val("rate", -50, 50, bad), t = val("temp", -40, 85, bad),
         h = val("humidity", 0, 100, bad);
   int minutes = d["minutes"] | 30;
   if (bad || minutes < 1 || minutes > 120 || (isnan(p) && isnan(rate) && isnan(t) && isnan(h))) {
     r->send(400, "application/json",
-            "{\"ok\":false,\"error\":\"give pressure (800-1100), rate (-50..50), temp (-40..85) or humidity "
+            "{\"ok\":false,\"error\":\"give pressure (300-1100), rate (-50..50), temp (-40..85) or humidity "
             "(0-100), and minutes 1-120\"}");
     return;
   }

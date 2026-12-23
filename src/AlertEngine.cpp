@@ -100,7 +100,7 @@ void evaluate(uint32_t now, float pressure, float seaLevel, float tempC, float h
   lastH = humidity;
   const bool simOn = sim.on;
   if (simOn) {  // simulated values replace the real ones for the rules
-    if (!isnan(sim.pressure)) seaLevel = sim.pressure;
+    if (!isnan(sim.pressure)) seaLevel = pressure = sim.pressure;  // level and local rules alike
     if (!isnan(sim.tempC)) tempC = sim.tempC;
     if (!isnan(sim.humidity)) humidity = sim.humidity;
   }
@@ -119,7 +119,7 @@ void evaluate(uint32_t now, float pressure, float seaLevel, float tempC, float h
     RuleState& s = stateFor(r.id);
     float v = NAN;
     if (r.isLevel) {
-      v = r.metric == 1 ? tempC : (r.metric == 2 ? humidity : seaLevel);
+      v = r.metric == 1 ? tempC : (r.metric == 2 ? humidity : (r.metric == 3 ? pressure : seaLevel));
       s.valid = !isnan(v);
     } else if (simOn && !isnan(sim.rate)) {
       v = sim.rate;

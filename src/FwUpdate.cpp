@@ -3,7 +3,9 @@
 #include <HTTPClient.h>
 #include <Preferences.h>
 #include <Update.h>
+#include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <esp_heap_caps.h>
 
 #include <memory>
 
@@ -76,6 +78,7 @@ struct Get {
     client.reset();
   }
   String location;  // with stopAt: the redirect target that matched it
+  String err;       // after a failed connection: why (DNS, TLS error, no TCP connection) and free memory
   // stopAt: return the redirect (its code, target in `location`) once its target contains this
   int run(String url, const char* accept, const char* stopAt = nullptr) {
     location = "";
@@ -93,6 +96,7 @@ struct Get {
       if (!http->begin(*client, url)) return HTTPC_ERROR_CONNECTION_REFUSED;
       if (accept) http->addHeader("Accept", accept);
       int code = http->GET();
+      if (code < 0) explain(url);
       if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) return code;
       String loc = http->header("Location");
       if (!loc.startsWith("https://")) return code;  // GitHub sends absolute https URLs
@@ -103,6 +107,19 @@ struct Get {
       url = loc;
     }
     return TOO_MANY_REDIRECTS;  // too many redirects
+  }
+  // HTTPClient reports every failed connection as "connection refused": find out which step failed, so a
+  // remote unit (and Home Assistant's Update check sensor) can tell a blocked network from low memory
+  void explain(const String& url) {
+    char tls[96] = "";
+    int e = client ? client->lastError(tls, sizeof(tls)) : 0;
+    int s = url.indexOf("://") + 3;
+    String host = url.substring(s, url.indexOf('/', s));
+    IPAddress ip;
+    if (!WiFi.hostByName(host.c_str(), ip)) err = "DNS lookup of " + host + " failed";
+    else if (e) err = host + " (" + ip.toString() + "): TLS error " + String(e) + ", " + tls;
+    else err = host + " (" + ip.toString() + "): no connection";
+    err += "; largest free memory block " + String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024) + " KB";
   }
 };
 
@@ -123,10 +140,11 @@ bool chipMatches(const uint8_t* data, size_t len) {
 void checkTask(void*) {
   int code;
   bool ok = false;
-  String msg, tag, url, page;
+  String msg, tag, url, page, why;
   {
     Get g;
     code = g.run(LATEST_URL, nullptr, "/releases/tag/");
+    if (code < 0) why = g.err;
     if (code >= 300 && code < 400 && g.location.length()) {
       page = g.location;
       tag = page.substring(page.indexOf("/releases/tag/") + 14);
@@ -138,6 +156,7 @@ void checkTask(void*) {
       if (Version::isNewer(tag.c_str(), FW_VERSION)) {
         Get a;
         int ac = a.run(String(DL_BASE) + tag + "/" + ASSET, nullptr, "://");
+        if (ac < 0) why = a.err;
         if (ac >= 300 && ac < 400) url = String(DL_BASE) + tag + "/" + ASSET;
         else if (ac != 404) code = ac;  // couldn't tell: report it, retry later
       }
@@ -170,7 +189,8 @@ void checkTask(void*) {
   } else if (code == 403 || code == 429) {
     msg = "GitHub rate limit, will retry";
   } else if (msg.isEmpty()) {
-    msg = code < 0 ? "could not reach GitHub (" + codeText(code) + ")" : "GitHub answered HTTP " + String(code);
+    msg = code < 0 ? "could not reach GitHub (" + (why.length() ? why : codeText(code)) + ")"
+                   : "GitHub answered HTTP " + String(code);
   }
   Serial.printf("[upd] check: %s (running " FW_VERSION ")\n", msg.c_str());
   setStatus(msg);
@@ -194,7 +214,7 @@ void installTask(void*) {
     HTTPClient& http = *g.http;
     int total = http.getSize();
     if (code != 200) {
-      err = codeText(code);
+      err = code < 0 && g.err.length() ? g.err : codeText(code);
     } else if (total <= 0) {
       err = "unknown size";
     } else if (!Update.begin(total, U_FLASH)) {
@@ -233,6 +253,16 @@ void installTask(void*) {
   } else {
     Serial.printf("[upd] install failed: %s\n", err.c_str());
     setStatus("install failed: " + err);
+    // tell someone: an install started from Home Assistant or a remote page fails silently otherwise
+    String tag;
+    {
+      Lock l(mtx);
+      tag = latest;
+    }
+    Notify::system("Update failed", "Installing firmware " + tag + " failed: " + err +
+                   ". This unit still runs " FW_VERSION " (free heap " +
+                   String(ESP.getFreeHeap() / 1024) + " KB, largest block " +
+                   String(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024) + " KB).", 3, "warning");
     Lock l(mtx);
     progress = -1;
   }
@@ -265,7 +295,7 @@ void notifyIfNew() {
     p.putString("updSeen", tag);
     Notify::system("Update available",
                    "Firmware " + tag + " is available (this unit runs " FW_VERSION
-                   "). Install it from the System tab under Firmware update. Release notes: " + url,
+                   "). Install it from the System tab under Firmware update, or from Home Assistant. Release notes: " + url,
                    3, "package");
   }
   p.end();

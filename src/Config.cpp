@@ -78,6 +78,7 @@ void sanitize() {
     if (!r.isLevel) r.threshold = clampv(fabsf(r.threshold), 0.05f, 50.0f);
     else if (r.metric == 1) r.threshold = clampv(r.threshold, -40.0f, 85.0f);   // °C
     else if (r.metric == 2) r.threshold = clampv(r.threshold, 0.0f, 100.0f);    // %
+    else if (r.metric == 3) r.threshold = clampv(r.threshold, 300.0f, 1100.0f); // mbar, local
     else r.threshold = clampv(r.threshold, 800.0f, 1100.0f);                   // mbar
     if (!r.isLevel) r.metric = 0;
     r.holdMin = clampv<uint16_t>(r.holdMin, 0, 720);
@@ -99,6 +100,7 @@ void sanitize() {
   cfg.altitudeM = clampv(cfg.altitudeM, -500.0f, 9000.0f);
   cfg.tempOffset = clampv(cfg.tempOffset, -20.0f, 20.0f);
   cfg.humOffset = clampv(cfg.humOffset, -50.0f, 50.0f);
+  cfg.pressOffset = clampv(cfg.pressOffset, -50.0f, 50.0f);
   if (cfg.mqttPort == 0) cfg.mqttPort = 1883;
   if (cfg.mqttPrefix.isEmpty()) cfg.mqttPrefix = "homeassistant";
   if (cfg.ntfyServer.isEmpty()) cfg.ntfyServer = "https://ntfy.sh";
@@ -128,9 +130,9 @@ AlertRule ruleFromJson(JsonObjectConst o) {
   r.name = (const char*)(o["name"] | "");
   r.name.trim();
   if (r.name.length() > 31) r.name = r.name.substring(0, 31);
-  String type = o["type"] | "rate";  // rate | level (pressure) | temp | hum
-  r.isLevel = type == "level" || type == "temp" || type == "hum";
-  r.metric = type == "temp" ? 1 : (type == "hum" ? 2 : 0);
+  String type = o["type"] | "rate";  // rate | level (sea-level pressure) | local (pressure) | temp | hum
+  r.isLevel = type == "level" || type == "local" || type == "temp" || type == "hum";
+  r.metric = type == "temp" ? 1 : (type == "hum" ? 2 : (type == "local" ? 3 : 0));
   r.holdMin = o["hold"] | 0;
   String dir = o["dir"] | (r.isLevel ? "below" : "fall");
   if (r.isLevel) r.dir = dir == "above" ? 1 : -1;
@@ -196,7 +198,7 @@ std::vector<AlertRule> defaultRules() {
 
 const char* typeName(const AlertRule& r) {
   if (!r.isLevel) return "rate";
-  return r.metric == 1 ? "temp" : (r.metric == 2 ? "hum" : "level");
+  return r.metric == 1 ? "temp" : (r.metric == 2 ? "hum" : (r.metric == 3 ? "local" : "level"));
 }
 
 const char* dirName(const AlertRule& r) {
@@ -301,6 +303,7 @@ void toJson(JsonDocument& doc, bool includeSecrets) {
   doc["updChk"] = cfg.updCheck;
   doc["tOff"] = cfg.tempOffset;
   doc["hOff"] = cfg.humOffset;
+  doc["pOff"] = cfg.pressOffset;
   doc["sensor"] = cfg.sensorType;
   doc["ssid"] = cfg.wifiSsid;
   doc["setupDone"] = cfg.setupDone;
@@ -385,6 +388,7 @@ void fromJson(JsonVariantConst o, bool loading, bool& wifiChanged, bool& netChan
   getBool(o, "updChk", cfg.updCheck);
   getNum(o, "tOff", cfg.tempOffset);
   getNum(o, "hOff", cfg.humOffset);
+  getNum(o, "pOff", cfg.pressOffset);
   // sensor type is applied at boot, so a change reboots (reported via wifiChanged)
   wifiChanged |= getStr(o, "sensor", cfg.sensorType);
 

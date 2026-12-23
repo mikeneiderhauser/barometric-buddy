@@ -150,7 +150,7 @@ void task(void*) {
       d["id"] = deviceId;
       d["event"] = Notify::eventType(ev);
       d["rule"] = ev.rule;
-      d["rule_type"] = !ev.isLevel ? "rate" : (ev.metric == 1 ? "temp" : (ev.metric == 2 ? "hum" : "level"));
+      d["rule_type"] = !ev.isLevel ? "rate" : (ev.metric == 1 ? "temp" : (ev.metric == 2 ? "hum" : (ev.metric == 3 ? "local" : "level")));
       d["value"] = ev.value;
       d["threshold"] = ev.threshold;
       d["pressure"] = ev.pressure;
@@ -284,9 +284,9 @@ String message(const AlertEvent& ev) {
     return "Humidity " + now + ", " + (ev.dir > 0 ? "above " : "below ") + thr + ".";
   }
   if (ev.isLevel) {
-    String lvl = String(ev.value, 1);
-    if (ev.kind == AlertKind::Cleared) return "Pressure is back to " + lvl + " mbar.";
-    return "Pressure " + lvl + " mbar, " + (ev.dir > 0 ? "above " : "below ") +
+    String lvl = String(ev.value, 1), what = ev.metric == 3 ? "Local pressure" : "Sea-level pressure";
+    if (ev.kind == AlertKind::Cleared) return what + " is back to " + lvl + " mbar.";
+    return what + " " + lvl + " mbar, " + (ev.dir > 0 ? "above " : "below ") +
            String(ev.threshold, 1) + " mbar.";
   }
   if (ev.kind == AlertKind::Cleared) {

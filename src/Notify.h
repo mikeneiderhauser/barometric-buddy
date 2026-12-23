@@ -8,7 +8,7 @@ enum class AlertKind : uint8_t { Alert, Reminder, Cleared, Test, System, Summary
 struct AlertEvent {
   AlertKind kind;
   bool isLevel;       // rule type: false = rate, true = level
-  uint8_t metric;     // level rules: 0 pressure, 1 temperature, 2 humidity
+  uint8_t metric;     // level rules: 0 sea-level pressure, 1 temperature, 2 humidity, 3 local pressure
   int8_t dir;         // rate: 1 rise, -1 fall; level: 1 above, -1 below
   uint8_t priority;   // ntfy priority 1..5
   uint8_t dests;      // DEST_* bit mask (Config.h)

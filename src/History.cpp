@@ -152,6 +152,11 @@ bool flush() {
   return ok;
 }
 
+bool nearlyFull() {
+  Lock l(fsMutex);
+  return LittleFS.totalBytes() && LittleFS.usedBytes() > LittleFS.totalBytes() * 9 / 10;
+}
+
 void prune(uint32_t now, uint16_t retentionDays) {
   uint32_t today = now / 86400;
   uint32_t cutoff = today > retentionDays ? today - retentionDays : 0;
@@ -180,8 +185,9 @@ void prune(uint32_t now, uint16_t retentionDays) {
     {
       Lock l(fsMutex);
       full = LittleFS.totalBytes() && LittleFS.usedBytes() > LittleFS.totalBytes() * 9 / 10;
-      // never delete today's or yesterday's file for space
-      if (old || (full && days[i] + 1 < today)) {
+      // for space: oldest first, down to yesterday's file if need be (a 60 KB file system, e.g. a unit
+      // switched from ESPHome, holds little more than two days), never today's
+      if (old || (full && days[i] < today)) {
         LittleFS.remove(dayPath(days[i]));
         removed++;
         continue;

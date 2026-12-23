@@ -13,6 +13,7 @@
 #include "Config.h"
 #include "FwUpdate.h"
 #include "Net.h"
+#include "Notify.h"
 #include "Shared.h"
 
 namespace {
@@ -30,6 +31,7 @@ String lastUpdateState;          // last firmware state sent (re-sent only when 
 uint32_t lastUpdateCheckMs = 0;
 bool allowCtl = true;            // cfg.haCtl: settings, restart and install from Home Assistant
 bool restartRequested = false;
+bool checkRequested = false;  // HA's "Check for updates" button
 std::vector<std::pair<String, String>> pendingSet;  // settings from HA, applied in loop (not in the callback)
 String lastSettings, lastRuleSig;  // last settings state sent; rule ids/names/types (a change re-announces)
 uint32_t lastSettingsCheckMs = 0;
@@ -89,9 +91,9 @@ void publishJson(const String& topic, JsonDocument& d, bool retain) {
 }
 
 // ---- Settings from Home Assistant (cfg.haCtl) ----
-// Entities with entity_category "config": altitude, altitude from location, restart, and per alert rule
+// Entities with entity_category "config": altitude, altitude from location, pressure offset, restart, and per alert rule
 // on/off, threshold, priority and (rate rules) window. State: retained JSON on <base>/settings; commands on
-// <base>/set/<what> (alt, altAuto, rule/<id>/on|thr|pri|win), applied through ConfigStore::fromJson like
+// <base>/set/<what> (alt, altAuto, pOff, rule/<id>/on|thr|pri|win), applied through ConfigStore::fromJson like
 // the web UI's settings, so the same limits apply.
 
 String cfgTopic(const char* comp, const String& key) {
@@ -160,6 +162,8 @@ void announceRule(const RuleInfo& r) {
       d["unit_of_measurement"] = "\xC2\xB0" "C", d["min"] = -40, d["max"] = 85, d["step"] = 0.5;
     } else if (r.metric == 2) {
       d["unit_of_measurement"] = "%", d["min"] = 0, d["max"] = 100, d["step"] = 1;
+    } else if (r.metric == 3) {
+      d["unit_of_measurement"] = "mbar", d["min"] = 300, d["max"] = 1100, d["step"] = 0.5;
     } else {
       d["unit_of_measurement"] = "mbar", d["min"] = 800, d["max"] = 1100, d["step"] = 0.5;
     }
@@ -215,6 +219,14 @@ void publishSettingsDiscovery() {
     }
     {
       JsonDocument d;
+      ctlEntity(d, "press_offset", "Pressure offset", "pOff");
+      d["value_template"] = "{{ value_json.pOff }}";
+      d["unit_of_measurement"] = "mbar", d["min"] = -50, d["max"] = 50, d["step"] = 0.1, d["mode"] = "box";
+      d["icon"] = "mdi:tune-variant";
+      publishJson(cfgTopic("number", "press_offset"), d, true);
+    }
+    {
+      JsonDocument d;
       d["name"] = "Restart";
       d["unique_id"] = uid("restart");
       d["has_entity_name"] = true;
@@ -226,6 +238,19 @@ void publishSettingsDiscovery() {
       addDevice(d);
       publishJson(cfgTopic("button", "restart"), d, true);
     }
+    {
+      JsonDocument d;
+      d["name"] = "Check for updates";
+      d["unique_id"] = uid("check_update");
+      d["has_entity_name"] = true;
+      d["entity_category"] = "config";
+      d["icon"] = "mdi:cloud-search-outline";
+      d["availability_topic"] = base + "/status";
+      d["command_topic"] = base + "/cmd";
+      d["payload_press"] = "check";
+      addDevice(d);
+      publishJson(cfgTopic("button", "check_update"), d, true);
+    }
     for (const RuleInfo& r : ruleInfos()) {
       announceRule(r);
       now[r.id / 8] |= 1 << (r.id % 8);
@@ -233,7 +258,9 @@ void publishSettingsDiscovery() {
   } else {
     clearEntity("number", "altitude");
     clearEntity("switch", "alt_auto");
+    clearEntity("number", "press_offset");
     clearEntity("button", "restart");
+    clearEntity("button", "check_update");
   }
   for (int id = 1; id < 256; id++)
     if ((was[id / 8] & (1 << (id % 8))) && !(now[id / 8] & (1 << (id % 8)))) clearRule(id);
@@ -248,6 +275,7 @@ String settingsState(String& sig) {
     Lock l(cfgMutex);
     d["alt"] = (int)lroundf(cfg.altitudeM);
     d["altAuto"] = cfg.altAuto;
+    d["pOff"] = serialized(String(cfg.pressOffset, 1));
     for (const AlertRule& r : cfg.rules) {
       JsonObject o = d["r" + String(r.id)].to<JsonObject>();
       o["on"] = r.enabled;
@@ -269,6 +297,8 @@ void applySetting(const String& what, const String& val) {
     in["altAuto"] = false;  // a typed altitude stays (the location lookup would overwrite it)
   } else if (what == "altAuto") {
     in["altAuto"] = val == "ON";
+  } else if (what == "pOff") {
+    in["pOff"] = val.toFloat();
   } else if (what.startsWith("rule/")) {
     int s = what.indexOf('/', 5);
     if (s < 0) return;
@@ -393,6 +423,20 @@ void publishDiscovery() {
     addDevice(u);
     publishJson(prefix + "/update/" MQTT_PREFIX "_" + deviceId + "/firmware/config", u, true);
   }
+  // The update check's last result, e.g. why GitHub couldn't be reached (DNS, TLS error, memory)
+  {
+    JsonDocument u;
+    u["name"] = "Update check";
+    u["unique_id"] = uid("update_check");
+    u["has_entity_name"] = true;
+    u["entity_category"] = "diagnostic";
+    u["icon"] = "mdi:cloud-check-outline";
+    u["state_topic"] = base + "/update";
+    u["value_template"] = "{{ value_json.status | default('') }}";
+    u["availability_topic"] = avail;
+    addDevice(u);
+    publishJson(cfgTopic("sensor", "update_check"), u, true);
+  }
 
   // Event entity: fires on every alert, easy to use as an automation trigger
   JsonDocument d;
@@ -439,6 +483,7 @@ void onMessage(char* topic, byte* payload, unsigned int len) {
   // Install from HA's update entity: the same as the web UI's button (official GitHub release only)
   if (t == base + "/cmd" && len == 7 && memcmp(payload, "install", 7) == 0) installRequested = true;
   if (t == base + "/cmd" && len == 7 && memcmp(payload, "restart", 7) == 0) restartRequested = true;
+  if (t == base + "/cmd" && len == 5 && memcmp(payload, "check", 5) == 0) checkRequested = true;
   // Settings: copied here, applied in loop (publishing from the callback would reuse its buffer)
   String setp = base + "/set/";
   if (t.startsWith(setp) && len > 0 && len < 24 && pendingSet.size() < 8)
@@ -461,6 +506,9 @@ String updateState() {
   d["title"] = PRODUCT_NAME;
   if (o["url"].is<const char*>()) d["release_url"] = o["url"];
   d["in_progress"] = FwUpdate::installing();
+  String st = o["status"] | "";
+  if (st.length() > 250) st = st.substring(0, 250);  // HA sensor states are capped at 255 characters
+  d["status"] = st;
   String out;
   serializeJson(d, out);
   return out;
@@ -568,6 +616,12 @@ void loop() {
     pendingSet.erase(pendingSet.begin());
     applySetting(c.first, c.second);
   }
+  if (checkRequested) {
+    checkRequested = false;
+    Serial.println("[mqtt] update check requested from Home Assistant");
+    FwUpdate::requestCheck();
+    lastUpdateState = "";
+  }
   if (restartRequested) {
     restartRequested = false;
     Serial.println("[mqtt] restart requested from Home Assistant");
@@ -588,7 +642,10 @@ void loop() {
     String err;
     if (Update.isRunning()) err = "a firmware upload is in progress";
     if (err.isEmpty() && FwUpdate::requestInstall(err)) Serial.println("[mqtt] firmware install requested from Home Assistant");
-    else Serial.printf("[mqtt] install from Home Assistant refused: %s\n", err.c_str());
+    else {
+      Serial.printf("[mqtt] install from Home Assistant refused: %s\n", err.c_str());
+      Notify::system("Update not started", "Install from Home Assistant refused: " + err + ".", 3, "warning");
+    }
     lastUpdateState = "";  // re-send at once (in_progress, or back to idle)
   }
   if (millis() - lastUpdateCheckMs > 5000 || lastUpdateState.isEmpty()) {
@@ -627,7 +684,7 @@ void loop() {
     JsonDocument d;
     d["event_type"] = Notify::eventType(ev);
     d["rule"] = ev.rule;
-    d["rule_type"] = !ev.isLevel ? "rate" : (ev.metric == 1 ? "temp" : (ev.metric == 2 ? "hum" : "level"));
+    d["rule_type"] = !ev.isLevel ? "rate" : (ev.metric == 1 ? "temp" : (ev.metric == 2 ? "hum" : (ev.metric == 3 ? "local" : "level")));
     d["priority"] = ev.priority;  // ntfy-style 1..5; the HA blueprint uses it for critical alerts
     d["reminder"] = ev.kind == AlertKind::Reminder;
     d["simulated"] = ev.simulated;

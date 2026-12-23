@@ -17,6 +17,7 @@ void add(const HistRec& r);
 // Append records not yet written to flash. Returns false on write error.
 bool flush();
 // Delete day files older than retention, and the oldest files if flash > 90% full.
+bool nearlyFull();  // file system over 90 %: prune() would free day files
 void prune(uint32_t now, uint16_t retentionDays);
 // Least-squares slope over the last windowMin minutes, in mbar/hour.
 bool computeRate(uint32_t now, uint16_t windowMin, float& rate);

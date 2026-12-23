@@ -63,12 +63,12 @@ components:
         name: { type: string, maxLength: 31 }
         type:
           type: string
-          enum: [rate, level, temp, hum]
-          description: "rate: mbar/hr over a window; level: sea-level pressure (mbar); temp: °C; hum: %RH"
+          enum: [rate, level, local, temp, hum]
+          description: "rate: mbar/hr over a window; level: sea-level pressure (mbar); local: pressure as the sensor reads it (mbar); temp: °C; hum: %RH"
         dir:
           type: string
           enum: [fall, rise, either, below, above]
-          description: "rate: fall / rise / either; level, temp, hum: below / above"
+          description: "rate: fall / rise / either; level, local, temp, hum: below / above"
         thr: { type: number, description: "Threshold: mbar/hr (rate, positive), mbar, °C or %" }
         win: { type: integer, minimum: 10, maximum: 360, description: "Rate window, minutes" }
         hold: { type: integer, minimum: 0, maximum: 720, description: "Condition must last this many minutes before alerting (0 = at once)" }
@@ -109,6 +109,7 @@ components:
         updChk: { type: boolean, description: "Check GitHub daily for newer firmware (installing is a button)" }
         tOff: { type: number, description: "Temperature offset, °C" }
         hOff: { type: number, description: "Humidity offset, %" }
+        pOff: { type: number, description: "Pressure offset, mbar (-50 to 50), added to the sensor's pressure" }
         tempF: { type: boolean, description: "Show Fahrenheit first" }
         window: { type: integer, description: "Dashboard / HA rate window, minutes" }
         retention: { type: integer, description: "Days of history kept on flash" }
@@ -278,7 +279,7 @@ paths:
             schema:
               type: object
               properties:
-                pressure: { type: number, minimum: 800, maximum: 1100, description: "Sea-level pressure, mbar (level rules)" }
+                pressure: { type: number, minimum: 300, maximum: 1100, description: "Pressure, mbar (sea-level and local pressure rules)" }
                 rate: { type: number, minimum: -50, maximum: 50, description: "mbar/hr, used by every rate rule" }
                 temp: { type: number, minimum: -40, maximum: 85, description: "°C" }
                 humidity: { type: number, minimum: 0, maximum: 100 }

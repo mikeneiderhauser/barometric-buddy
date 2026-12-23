@@ -71,13 +71,15 @@ float seaLevelFrom(float p, float altM) { return Calc::seaLevel(p, altM); }
 void sample() {
   float p, t, h;
   bool ok = Sensors::read(p, t, h);
-  float tOff, hOff, alt;
+  float tOff, hOff, pOff, alt;
   {
     // floats: no lock needed for a consistent-enough read
     tOff = cfg.tempOffset;
     hOff = cfg.humOffset;
+    pOff = cfg.pressOffset;
     alt = cfg.altitudeM;
   }
+  if (!isnan(p)) p += pOff;
   if (!isnan(t)) t += tOff;
   if (!isnan(h)) h = constrain(h + hOff, 0.0f, 100.0f);
 
@@ -438,7 +440,12 @@ void loop() {
 
     if (millis() - lastFlushMs >= (uint32_t)cfg.flushMin * 60000UL) {
       lastFlushMs = millis();
-      History::flush();
+      // a small file system fills up before the daily prune: make room, then write what's still pending
+      bool ok = History::flush();
+      if (!ok || History::nearlyFull()) {
+        History::prune(now, cfg.retentionDays);
+        if (!ok) History::flush();
+      }
     }
 
     dailySummary(now);

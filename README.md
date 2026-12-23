@@ -134,10 +134,14 @@ at that point.
 **Location and altitude.** After joining Wi-Fi (and weekly), the device sends the nearby access points'
 hardware addresses to [BeaconDB](https://beacondb.net), a free open location service, and looks up the
 ground elevation at that spot from Open-Meteo. While **Set altitude from location** is on, that fills in
-the altitude used for sea-level pressure (and level rules); typing an altitude turns it off. If BeaconDB
+the altitude used for sea-level pressure (and sea-level pressure rules); typing an altitude turns it off. If BeaconDB
 doesn't know the nearby networks yet, it falls back to a city-level guess from the IP address, which is
 shown under System but not used for the altitude. Turn the lookup off with **Look up location from Wi-Fi**
-(System → Device). Rate alerts don't depend on location or altitude at all.
+(System → Device). Rate alerts and local pressure rules don't depend on location or altitude at all.
+
+**Pressure offset** (System → Device, also in Home Assistant): mbar added to every pressure reading, for
+a sensor that reads high or low, or to make two units in the same room agree. It shifts the local and
+sea-level values, the history recorded from then on and level rules; rates don't change.
 
 If the saved Wi-Fi is unreachable for 30 s, the setup network comes back alongside so you can fix it.
 Hold **BOOT** for 6 s while running to factory reset. A factory reset (button or System → Maintenance) erases
@@ -225,7 +229,7 @@ Stored format (also what `GET/POST /api/config` uses under `"rules"`):
 | `id` | Stable id (assigned automatically) | |
 | `en` | Enabled | true |
 | `name` | Shown in notifications (max 31 chars) | |
-| `type` | `rate`, `level` (pressure), `temp` or `hum` | rate |
+| `type` | `rate`, `level` (sea-level pressure), `local` (pressure as the sensor reads it at this altitude), `temp` or `hum` | rate |
 | `dir` | rate: `rise` / `fall` / `either`; others: `above` / `below` | fall / below |
 | `thr` | mbar/hr (rate, positive), mbar, °C or % | 1.5 |
 | `hold` | Condition must last this many minutes before alerting (0–720) | 0 |
@@ -244,7 +248,7 @@ A fresh unit starts with two rules: rising and falling at 1.5 mbar/hr over 60 mi
 ### Testing rules (simulation)
 
 System → **Rule simulation** lets you check rules end to end without waiting for the weather. Enter any of
-sea-level pressure, rate (applies to every rate rule), temperature and humidity, and a duration (1–120
+pressure (used by sea-level and local pressure rules alike), rate (applies to every rate rule), temperature and humidity, and a duration (1–120
 minutes). The rules see those values instead of the real ones; hold times, cooldowns, reminders and
 "cleared" messages all work as usual, and notifications really go out, with **[SIM]** at the start of the
 title (`"simulated": true` in webhook and HA event payloads). History, charts, CSV and the Home Assistant
@@ -340,6 +344,7 @@ the alert topic. Titles include the device id:
 | Sensor problem | no pressure readings for 2 minutes | 4 |
 | Sensor back | readings resumed | 3 |
 | Update available | the daily check found a newer release (once per release) | 3 |
+| Update failed | an install (from the System tab or Home Assistant) failed: the reason, version still running, free memory | 3 |
 
 ## Web API
 

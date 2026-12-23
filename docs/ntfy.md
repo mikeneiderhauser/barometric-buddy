@@ -69,7 +69,7 @@ A common setup: a 1 mbar/hr rule at priority 3 and a 2 mbar/hr rule at priority 
 
 ## System messages and the fleet topic
 
-System messages (`Started`, `Firmware updated`, `Monitoring active`, `Sensor problem`, `Sensor back`) go to
+System messages (`Started`, `Firmware updated`, `Monitoring active`, `Sensor problem`, `Sensor back`, `Update available`, `Update failed`) go to
 the **System topic** if one is set, otherwise to the alert topic. Turn them off with **System messages**
 under Connections → ntfy. Titles carry the device id, so one topic can collect them from every unit you
 look after: subscribe to it on your own phone, and the people living with the units only get the alerts.

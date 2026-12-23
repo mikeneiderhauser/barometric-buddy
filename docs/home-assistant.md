@@ -48,7 +48,8 @@ A device named after the unit (Settings → Devices & services → MQTT) with:
 | Alert / Rising alert / Falling alert | binary sensors | on while a rule is active |
 | Pressure alert | event | fires on every alert (see below) |
 | Firmware | update | installed and latest version (from the daily update check, System → Device on the unit); shows under Settings → Updates, and **Install** there installs the GitHub release like the unit's own button |
-| Altitude, Altitude from location, Restart | config entities | see [Settings from Home Assistant](#settings-from-home-assistant) |
+| Update check | diagnostic sensor | the update check's last result, e.g. `up to date`, or why GitHub couldn't be reached: DNS lookup failed, a TLS error, or no connection, with the largest free memory block (0.1.8 or later) |
+| Altitude, Altitude from location, Pressure offset, Restart, Check for updates | config entities | see [Settings from Home Assistant](#settings-from-home-assistant) |
 | *rule* (on/off), *rule* threshold / priority / window | config entities | one set per alert rule, named after it |
 | IP address, MAC address, Wi-Fi signal | diagnostic sensors | under Diagnostic on the device page; the MAC also links the device to router integrations |
 
@@ -64,8 +65,9 @@ The device publishes `online`/`offline` (last will) for availability.
 #### Settings from Home Assistant
 
 With **Allow changes from Home Assistant** on (Connections → Home Assistant, on by default), the device
-page has a **Configuration** section: the altitude, whether the location lookup may set it, a Restart
-button, and for each alert rule a switch (on/off), its threshold, priority (1–5) and, for rate rules, its
+page has a **Configuration** section: the altitude, whether the location lookup may set it, the pressure
+offset (mbar added to the sensor's reading, 0.1.8 or later), a Restart button, a **Check for updates** button
+(runs the update check now; its result shows in the Update check sensor), and for each alert rule a switch (on/off), its threshold, priority (1–5) and, for rate rules, its
 window in minutes. Changes are saved on the unit at once, with the same limits as its web page, and show up
 there too. Setting the altitude turns "Altitude from location" off, so the lookup doesn't overwrite it.
 New, renamed or deleted rules (made on the unit's web page) get their entities added or removed.
@@ -92,9 +94,9 @@ event, and an HA automation turns that into a phone notification. Until you add 
 says `home assistant queued` once it's published).
 
 The event fires for every rule that has **Home Assistant** ticked in its destinations, and for the test
-button. Event types: `rising`, `falling` (rate rules), `above`, `below` (level, temperature, humidity
+button. Event types: `rising`, `falling` (rate rules), `above`, `below` (pressure level, temperature, humidity
 rules), `cleared`, `test`, and `system` for device messages (started / firmware updated, warm-up done,
-sensor lost / back). System events are sent whenever MQTT is on, independent of the ntfy system-message
+sensor lost / back, update available / failed). System events are sent whenever MQTT is on, independent of the ntfy system-message
 setting. Each event carries `rule`, `rule_type`, `value`, `threshold`, `priority`
 (1–5), `pressure`, `temperature`, `humidity`, `simulated` (true for the rule simulation, whose titles
 start with `[SIM]`), `title` and `message`.

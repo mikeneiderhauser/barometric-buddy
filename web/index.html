@@ -100,7 +100,7 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
   <b>Send urgent test</b> (Connections) to hear a priority 5 alert. Other destinations get the priority in
   their message data (Home Assistant: the event's <code>priority</code> attribute).</p></details>
  <div id="rules"></div>
- <div class="actions" style="margin-top:8px"><button type="button" class="btn sec" id="addrate">+ Rate rule</button><button type="button" class="btn sec" id="addlevel">+ Pressure level rule</button><button type="button" class="btn sec" id="addtemp">+ Temperature rule</button><button type="button" class="btn sec" id="addhum">+ Humidity rule</button></div>
+ <div class="actions" style="margin-top:8px"><button type="button" class="btn sec" id="addrate">+ Rate rule</button><button type="button" class="btn sec" id="addlevel">+ Sea-level pressure rule</button><button type="button" class="btn sec" id="addlocal" title="On the pressure as the sensor reads it at this altitude, not corrected to sea level">+ Local pressure rule</button><button type="button" class="btn sec" id="addtemp">+ Temperature rule</button><button type="button" class="btn sec" id="addhum">+ Humidity rule</button></div>
  <fieldset style="margin-top:14px"><legend>Daily summary</legend>
  <div class="row"><label>Send a daily summary</label><input type="checkbox" name="sumOn"></div>
  <div class="row"><label>At (hour, local time)</label><input type="number" min="0" max="23" name="sumHour"></div>
@@ -202,6 +202,7 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  <div class="hint">Auto-detect works for all of these. Pick one to get a warning if the wrong chip is fitted, such as a BMP280 sold as a BME280. Changing it reboots the device.</div>
  <div class="row"><label>Temperature offset (&deg;C)</label><input type="number" step="0.1" name="tOff"></div>
  <div class="row"><label>Humidity offset (%)</label><input type="number" step="0.5" name="hOff"></div>
+ <div class="row"><label title="Added to the sensor's pressure, e.g. to make two units in the same room agree">Pressure offset (mbar)</label><input type="number" step="0.1" min="-50" max="50" name="pOff"></div>
  <div class="row"><label>Keep history (days)</label><input type="number" min="1" max="365" name="retention"></div>
  <div class="row"><label>Save history every (min)</label><input type="number" min="1" max="60" name="flushMin"></div>
  <div class="hint">Readings are kept in RAM and written to flash this often. A power cut or USB flash loses up to this many minutes; reboots and updates from this page save first. 5 min is about 300 small writes a day, far below what the flash wears out at.</div>
@@ -239,7 +240,7 @@ table{width:100%;border-collapse:collapse}td{padding:5px 4px;border-bottom:1px s
  time you choose. History, charts and Home Assistant sensor values keep the real readings; notifications it causes
  are real but start with <b>[SIM]</b>. Leave a field empty to keep the real value. Rule timers reset when it starts and ends.</p>
  <div class="rgrid">
- <div><label>Sea-level pressure (mbar)</label><input type="number" id="sim_p" step="0.5" placeholder="real"></div>
+ <div><label title="Used by sea-level and local pressure rules alike">Pressure (mbar)</label><input type="number" id="sim_p" step="0.5" min="300" max="1100" placeholder="real"></div>
  <div><label>Rate (mbar/hr, all rate rules)</label><input type="number" id="sim_r" step="0.1" placeholder="real"></div>
  <div><label>Temperature (&deg;C)</label><input type="number" id="sim_t" step="0.5" placeholder="real"></div>
  <div><label>Humidity (%)</label><input type="number" id="sim_h" step="1" placeholder="real"></div>
@@ -368,9 +369,10 @@ function drawAll(){if(!hist)return;
 window.addEventListener('resize',drawAll);
 
 const DESTS=[['ntfy','ntfy'],['ha','Home Assistant'],['discord','Discord'],['webhook','Webhook']];
-// Rule types: rate (mbar/hr) and level rules on pressure, temperature or humidity
+// Rule types: rate (mbar/hr) and level rules on sea-level or local pressure, temperature or humidity
 const RT={rate:{pill:'rate',unit:' mbar/hr',thr:'Threshold (mbar/hr)',step:'0.05'},
- level:{pill:'pressure level',unit:' mbar',thr:'Sea-level pressure (mbar)',hyst:'Clear after (mbar back)',step:'0.5'},
+ level:{pill:'sea-level pressure',unit:' mbar',thr:'Sea-level pressure (mbar)',hyst:'Clear after (mbar back)',step:'0.5'},
+ local:{pill:'local pressure',unit:' mbar',thr:'Local pressure (mbar)',hyst:'Clear after (mbar back)',step:'0.5'},
  temp:{pill:'temperature',unit:' \u00b0C',thr:'Temperature (\u00b0C)',hyst:'Clear after (\u00b0C back)',step:'0.5'},
  hum:{pill:'humidity',unit:' %',thr:'Humidity (%)',hyst:'Clear after (% back)',step:'1'}};
 function ruleHtml(r){const lvl=r.type!='rate',t=RT[r.type]||RT.rate;
@@ -400,11 +402,12 @@ function collectRules(){return [...$$('#rules .rule')].map(el=>{const q=c=>el.qu
  if(r.type!='rate')r.hyst=num('.r-hyst',1);else{r.win=num('.r-win',60);r.clr=num('.r-clr',75);}return r;});}
 function addRule(type){if($$('#rules .rule').length>=12){alert('Up to 12 rules');return}
  const r={level:{type,name:'Pressure below 990',dir:'below',thr:990,hyst:1,cool:180,rep:0,pri:4},
+  local:{type,name:'Local pressure low',dir:'below',thr:status&&status.pressure!=null?Math.round(status.pressure-10):900,hyst:1,cool:180,rep:0,pri:4},
   temp:{type,name:'Frost warning',dir:'below',thr:2,hyst:1,hold:15,cool:360,rep:0,pri:4},
   hum:{type,name:'Humidity above 70%',dir:'above',thr:70,hyst:5,hold:30,cool:360,rep:0,pri:3},
   rate:{type,name:'Falling 1 mbar/hr',dir:'fall',thr:1,win:60,clr:75,cool:60,rep:0,pri:4}}[type];
  $('#rules').insertAdjacentHTML('beforeend',ruleHtml(r));const el=$('#rules').lastElementChild;el.querySelector('.r-del').onclick=()=>el.remove();el.querySelector('.r-name').focus();}
-$('#addrate').onclick=()=>addRule('rate');$('#addlevel').onclick=()=>addRule('level');$('#addtemp').onclick=()=>addRule('temp');$('#addhum').onclick=()=>addRule('hum');
+$('#addrate').onclick=()=>addRule('rate');$('#addlevel').onclick=()=>addRule('level');$('#addlocal').onclick=()=>addRule('local');$('#addtemp').onclick=()=>addRule('temp');$('#addhum').onclick=()=>addRule('hum');
 // Temperature rules are set in °C; show the °F equivalent next to the label as you type
 document.addEventListener('input',e=>{if(!e.target.classList.contains('r-thr'))return;const el=e.target.closest('.rule');if(!el||el.dataset.type!='temp')return;
  const v=parseFloat(e.target.value);el.querySelector('.r-f').textContent=isNaN(v)?'':'= '+(v*9/5+32).toFixed(1)+' \u00b0F'});
@@ -551,7 +554,7 @@ function renderSystem(){const s=status;if(!s)return;const kb=b=>(b/1024).toFixed
   ['Wi-Fi',s.wifi?s.ssid+' ('+s.rssi+' dBm)':'not connected'],['IP / host',s.ip+' / '+s.host+(s.ipMode&&s.ipMode!='dhcp'?' ('+s.ipMode+')':'')],
   ['Setup AP',s.ap?'on ('+s.apSsid+')':'off'],['Sensor',s.sensor+(s.sensorWarn?' ('+s.sensorWarn+')':'')],
   ['Home Assistant (MQTT)',s.mqtt],['Status LED',s.led],['History in RAM',s.histRam+' min ('+s.histPending+' not yet saved)'],
-  ['Location',geoText(s)],['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+(s.psram?', PSRAM '+kb(s.psram):'')]];
+  ['Location',geoText(s)],['Flash storage',kb(s.fsUsed)+' of '+kb(s.fsTotal)],['Free memory','heap '+kb(s.heap)+(s.heapMax?' (largest block '+kb(s.heapMax)+')':'')+(s.psram?', PSRAM '+kb(s.psram):'')]];
  if(s.env)$('#fwenv').textContent=s.env;
  const g=s.geo||{};if(g.lat!=null){$('#maplink').href='https://www.openstreetmap.org/?mlat='+g.lat+'&mlon='+g.lon+'#map=15/'+g.lat+'/'+g.lon;$('#maplink').style.display=''}
  $('#systable').innerHTML=rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+String(r[1]).replace(/</g,'&lt;')+'</td></tr>').join('');

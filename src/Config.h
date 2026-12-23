@@ -14,12 +14,14 @@ enum : uint8_t { DEST_NTFY = 1, DEST_HA = 2, DEST_DISCORD = 4, DEST_WEBHOOK = 8,
 //    "cool":60,"rep":0,"clr":75,"nclr":true,"pri":5,"to":["ntfy","ha"]}
 // type "rate":  dir rise | fall | either, thr in mbar/hr over "win" minutes
 // type "level": dir above | below, thr in mbar (sea-level pressure), "hyst" mbar to clear
+// type "local": like "level" on local (station) pressure, as the sensor reads it
 struct AlertRule {
   uint8_t id = 0;            // stable, 1..255
   bool enabled = true;
   String name;
   bool isLevel = false;      // false = rate rule, true = level rule
-  uint8_t metric = 0;        // level rules: 0 sea-level pressure (mbar), 1 temperature (°C), 2 humidity (%)
+  uint8_t metric = 0;        // level rules: 0 sea-level pressure (mbar), 1 temperature (°C), 2 humidity (%),
+                             // 3 local (station) pressure (mbar)
   uint16_t holdMin = 0;      // condition must last this long before the rule fires (0 = at once)
   int8_t dir = -1;           // rate: 1 rise, -1 fall, 0 either; level: 1 above, -1 below
   float threshold = 1.5f;    // mbar/hr (rate, positive), or the level in the metric's unit
@@ -48,6 +50,7 @@ struct AppConfig {
   bool updCheck = true;                       // check GitHub daily for newer firmware (installing is a button)
   float tempOffset = 0;                       // °C, corrects self-heating
   float humOffset = 0;                        // %RH
+  float pressOffset = 0;                      // mbar, added to the sensor's pressure (matching units)
   String sensorType = "auto";                 // auto | bme280 | aht20_bmp280 | bmp280
 
   // Wi-Fi

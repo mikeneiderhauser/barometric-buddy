@@ -9,6 +9,12 @@
 # The Settings section needs firmware 0.1.5 or later with "Allow changes from Home Assistant" on
 # (Connections -> Home Assistant). Rule entities are named after the rules: the defaults are
 # "Rising fast" and "Falling fast"; adjust the entity IDs below if you renamed or added rules.
+# Pressure offset, Update check and Check for updates need firmware 0.1.8 or later; remove those lines
+# for older units.
+#
+# Pressure is shown as the sensor reads it (local, at the unit's altitude) first; sea-level pressure is
+# what weather reports use. To chart sea level instead, swap sensor.barometric_buddy_pressure for
+# sensor.barometric_buddy_sea_level_pressure in the History section.
 
 - title: Barometric Buddy
   path: barometric-buddy
@@ -20,6 +26,9 @@
       cards:
         - type: heading
           heading: Now
+        - type: tile
+          entity: sensor.barometric_buddy_pressure
+          name: Pressure (local)
         - type: tile
           entity: sensor.barometric_buddy_sea_level_pressure
           name: Sea-level pressure
@@ -60,11 +69,11 @@
         - type: heading
           heading: History
         - type: history-graph
-          title: Sea-level pressure, 48 hours
+          title: Pressure, 48 hours
           hours_to_show: 48
           entities:
-            - entity: sensor.barometric_buddy_sea_level_pressure
-              name: Sea level
+            - entity: sensor.barometric_buddy_pressure
+              name: Local
           grid_options:
             columns: full
         - type: history-graph
@@ -76,7 +85,7 @@
           grid_options:
             columns: full
         - type: statistics-graph
-          title: Sea-level pressure, 30 days
+          title: Pressure, 30 days
           days_to_show: 30
           period: day
           chart_type: line
@@ -85,7 +94,7 @@
             - mean
             - max
           entities:
-            - sensor.barometric_buddy_sea_level_pressure
+            - sensor.barometric_buddy_pressure
           grid_options:
             columns: full
         - type: logbook
@@ -127,7 +136,10 @@
           entities:
             - entity: number.barometric_buddy_altitude
             - entity: switch.barometric_buddy_altitude_from_location
+            - entity: number.barometric_buddy_pressure_offset
             - entity: update.barometric_buddy_firmware
+            - entity: sensor.barometric_buddy_update_check
+            - entity: button.barometric_buddy_check_for_updates
             - entity: sensor.barometric_buddy_ip_address
             - entity: sensor.barometric_buddy_wi_fi_signal
             - entity: button.barometric_buddy_restart

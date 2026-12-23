@@ -81,7 +81,7 @@ def read_only(d):
     check("status: firmware and id", bool(s.get("fw")) and bool(s.get("id")), str(s.get("fw")))
     check("status: sensor ok", s.get("sensorOk") is True, s.get("sensor", ""))
     p = s.get("pressure")
-    check("status: pressure plausible (800-1100 mbar)", p is not None and 800 <= p <= 1100, str(p))
+    check("status: pressure plausible (300-1100 mbar)", p is not None and 300 <= p <= 1100, str(p))
     check("status: clock synced", s.get("timeValid") is True)
     check("status: rules listed", isinstance(s.get("rules"), list) and len(s["rules"]) > 0)
     check("status: no simulation running", not s.get("sim", {}).get("on"), str(s.get("sim")))

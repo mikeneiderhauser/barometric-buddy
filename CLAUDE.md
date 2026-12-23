@@ -91,11 +91,13 @@ conventions and reference implementations:
 |---|---|
 | `main.cpp` | setup/loop; samples every 10 s, 1-minute averages → History → AlertEngine → MQTT state |
 | `Sensors.*` | detect + read BME280 / AHT20+BMP280 / BMP280 (chip ID 0x60 vs 0x58 tells BME from BMP) |
-| `History.*` | 48 h RAM ring (PSRAM; 24 h in heap without PSRAM) + per-UTC-day files `/h/<day>.bin` on LittleFS; least-squares rate |
+| `History.*` | 48 h RAM ring (PSRAM; 24 h in heap without PSRAM) + per-UTC-day files `/h/<day>.bin` on LittleFS; least-squares rate. Prune: retention daily, and after any failed flush or with the file system over 90 % (oldest first, down to yesterday, never today: ESPHome-switched units have a 60 KB file system, about two days) |
 | `AlertEngine.*` | runs the rules each minute; the state machine itself (hysteresis, hold, cooldown, reminders, cleared) is plain C++ in `RuleLogic.h`, unit-tested in `test/test_rules`. Also the rule simulation (`simStart`/`simStop`, `/api/sim`): fake inputs for the rules only, events flagged `simulated` ("[SIM]" titles), rule state reset at start/end, expires (≤ 120 min) |
 | `Notify.*` | FreeRTOS task + queue sending ntfy (JSON publish), Discord, webhook with retries (no retry on 4xx except 429). `AlertKind::System` = device messages (`Notify::system`) to ntfy (system topic) and HA (event type `system`, published 5 s after discovery so the entity exists), triggered from `main.cpp` `systemMessages()`: startup/update (last fw in NVS `pm/fw`), warm-up done, sensor lost/back |
 | `EventLog.*` | Recent notifications: the Notify task adds every event it handled (incl. system messages without a destination and "no Wi-Fi") with each destination's result; RAM deque newest first, 50 (25 without PSRAM), saved to `/events.json` after each add (own mutex, never nested with fsMutex). `GET /api/events`, `POST /api/events/clear`, status `evSeq`; dashboard card "Recent notifications"; cleared by factory reset |
-| `MqttHA.*` | PubSubClient; HA discovery, retained state JSON, event entity; **main loop only**. Diagnostic sensors IP / MAC / Wi-Fi signal (in the state JSON) and the device's MAC `connections`. Update entity `Firmware` (state `<base>/update`, from `FwUpdate::statusJson`; Install publishes `install` to `<base>/cmd` → `FwUpdate::requestInstall`). With `cfg.haCtl` (key `haCtl`, default on): config entities altitude, altitude from location, Restart, and per rule on/off, threshold, priority, window; state `<base>/settings`, commands `<base>/set/...` copied in the callback and applied in loop through `ConfigStore::fromJson` (same limits as the web UI). Rule entity sets follow the rules (signature check every 5 s re-announces); announced rule ids kept in NVS `pm/haRules` so deleted rules' entities get cleared. Dashboard template `docs/dashboards/barometric-buddy.yaml`. All discovery publishes go through `pub()`: a stalled socket blocks `NetworkClient::write` up to 10 s per message, so after one failure the batch stops and loop() reconnects (a v0.1.6 unit hit the 30 s loop watchdog this way); each sent message feeds the loop WDT |
+| `MqttHA.*` | PubSubClient; HA discovery, retained state JSON, event entity; **main loop only**. Diagnostic sensors IP / MAC / Wi-Fi signal (in the state JSON) and the device's MAC `connections`. Update entity `Firmware` (state `<base>/update`, from `FwUpdate::statusJson`; Install publishes `install` to `<base>/cmd` → `FwUpdate::requestInstall`;
+a refusal sends an "Update not started" system message). Diagnostic sensor `Update check` = `status` in that JSON, and
+button `Check for updates` (`check` on `<base>/cmd`, with haCtl). With `cfg.haCtl` (key `haCtl`, default on): config entities altitude, altitude from location, pressure offset, Restart, and per rule on/off, threshold, priority, window; state `<base>/settings`, commands `<base>/set/...` copied in the callback and applied in loop through `ConfigStore::fromJson` (same limits as the web UI). Rule entity sets follow the rules (signature check every 5 s re-announces); announced rule ids kept in NVS `pm/haRules` so deleted rules' entities get cleared. Dashboard template `docs/dashboards/barometric-buddy.yaml`. All discovery publishes go through `pub()`: a stalled socket blocks `NetworkClient::write` up to 10 s per message, so after one failure the batch stops and loop() reconnects (a v0.1.6 unit hit the 30 s loop watchdog this way); each sent message feeds the loop WDT |
 | `Led.*` | status LED task (WS2812 via `rgbLedWrite`, or PWM); state priority OTA > alert > sensor fault > approaching > AP > connecting > normal; reads AlertEngine's lock-free LED summary |
 | `Net.*` | Wi-Fi scan runs in the main loop with cached results (`Net::requestScan`/`scanJson`); AP mode is always AP+STA so scanning doesn't switch modes. STA + fallback AP `BarometricBuddy-<id>` with captive DNS, mDNS `barobuddy-<id>.local`, NTP |
 | `WebUI.*` | ESPAsyncWebServer: `/`, `/api/*`, `/update` (OTA); basic auth user `admin` (optional, not enforced). `guard(r, changes)` on every settings/action endpoint: Host must be ours (DNS rebinding) and POSTs need the `X-PM` header (CSRF; the page's `api()` adds it). `/api/export.csv` and `/api/file` stream via `beginChunkedResponse` (fsMutex per chunk). File browser `/api/files`, `/api/file` (`/config.json` is generated, secrets only with an admin password), `/api/file/delete` (only `/h/*.bin`). `/api/history` capped at 31 days (AsyncTCP task watchdog). Crash report: `/api/crash` (core dump summary: task, backtrace, panic reason, crashing build's `elfSha`), `/api/crash/dump` (raw, register before `/api/crash`: routes match by prefix), `/api/crash/clear`; System tab card "Last crash". Decode with the release's `barobuddy-<env>.elf` (attached since 0.1.7): `esp-coredump --chip <chip> info_corefile --core-format raw -c dump <elf>`, or `--save-core core.elf` + `xtensa-*-elf-gdb -batch -ex "thread apply all bt"` |
@@ -132,8 +134,8 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
 - Alert rules: `cfg.rules` (max 12). Format is in README "Alert rules". Rule ids are stable keys
   for AlertEngine state; `ConfigStore::setRules` assigns missing or duplicate ids.
 - Rate = least-squares slope in mbar/hr over the rule's window; needs ≥5 points and 80% window coverage.
-- Rule types `rate`, `level` (sea-level pressure), `temp` (°C), `hum` (%) — `AlertRule::isLevel` + `metric`
-  (0/1/2). `hold` (minutes): AlertEngine keeps `pendingSince` and only fires once the condition held that
+- Rule types `rate`, `level` (sea-level pressure), `local` (station pressure, as read), `temp` (°C), `hum` (%) —
+  `AlertRule::isLevel` + `metric` (0 sea level, 1 temp, 2 hum, 3 local). `hold` (minutes): AlertEngine keeps `pendingSince` and only fires once the condition held that
   long; status `rules[].pending`. Status `tend3h` = 3-hour change (rate over 180 min × 3), worded in the UI.
 - Daily summary: `cfg.summaryOn` / `summaryHour` (local), `main.cpp` `dailySummary()` from `History::stats`
   over the RAM ring; `AlertKind::Summary` → ntfy alert topic (priority 2), Discord, webhook; not HA.
@@ -141,7 +143,9 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
   `passwordOk` / `lockedFor`, AsyncTCP task only). `/api/docs` = Swagger UI from unpkg over
   `/api/openapi.yaml`, which `tools/embed_ui.py` embeds from `docs/openapi.yaml`. **Keep `docs/openapi.yaml`
   in sync with the API.**
-- Level rules use sea-level pressure (`cfg.altitudeM`); rate is the same for station or sea level.
+- `level` rules use sea-level pressure (`cfg.altitudeM`), `local` rules the station pressure; rate is the same for both.
+  `cfg.pressOffset` (key `pOff`, ±50 mbar) is added to the sensor's pressure in `main.cpp` `sample()`, before
+  sea level, history and rules. The HA dashboard template shows local pressure first.
 - Switch from ESPHome (`docs/migrate-from-esphome.md`): an ESPHome button writes NVS namespace `bbseed`
   (`ssid`, `pass`, `mqtt_host`, `mqtt_port`, `mqtt_user`, `mqtt_pass`) and runs `ota.http_request.flash` with
   the release `.bin` + `.bin.md5`. `main.cpp` `adoptHandover()` uses it only when no Wi-Fi is saved (turns
@@ -186,7 +190,9 @@ partition table needs a USB flash of `firmware.factory.bin`; web/OTA updates can
    upload-artifact@v7, download-artifact@v8, softprops@v3, pages v5).
 5. **Firmware update check**: done 2026-12-16 (`FwUpdate.*`, `Version.h`, `test/test_version`). Daily
    (`cfg.updCheck`, key `updChk`) GET `github.com/UPDATE_REPO/releases/latest` and read the tag from its redirect to `/releases/tag/<tag>` (since 0.1.6; the API's ~15 KB release JSON failed with IncompleteInput on a classic ESP32 short of heap), then check the asset's download URL redirects (404 = not in that release); newer tag →
-   one ntfy/HA system message per release (NVS `pm/updSeen`) + dashboard banner; Install button →
+   one ntfy/HA system message per release (NVS `pm/updSeen`) + dashboard banner; `Get::explain` turns HTTPClient's catch-all "connection refused" into DNS failure / mbedTLS error /
+   no connection plus the largest internal heap block (status `heapMax` too); a failed install sends an "Update failed"
+   system message (reason, free heap, largest block); Install button →
    `/api/update/install` streams `barobuddy-<FW_ENV>.bin` into `Update`. TLS verified against the IDF CA bundle
    (`x509_crt_bundle`, ~69 KB) on both boards; `-DUPDATE_PINNED_CA` switches to the pinned roots in
    `src/update_ca.h` (opt-in, for a board short of flash; regenerate from certifi if GitHub changes CA). Untagged builds never offer updates. Install tested end to end 2026-12-16 (0.0.9 → v0.1.0).
