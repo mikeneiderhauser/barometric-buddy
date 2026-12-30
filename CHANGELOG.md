@@ -3,6 +3,12 @@
 The release workflow copies the section for each tag into its GitHub release. Add a section here before
 tagging (`## vX.Y.Z`, newest first).
 
+## v0.1.14
+
+- Fixed a memory leak: every weather comparison (each 30 minutes) and update check lost some memory. After
+  about a day, secure connections started to fail: updates (also from Home Assistant), ntfy and the weather
+  comparison. A unit that already refuses to update needs a restart first, then the update.
+
 ## v0.1.13
 
 - **Update links go to the Firmware update card:** the dashboard banner and the ntfy *Update available*

@@ -88,7 +88,7 @@ void load() {
 }
 
 // Current sea-level and surface pressure from the Open-Meteo model at our location.
-void wxTask(void*) {
+void fetchWx() {
   float la, lo;
   {
     Lock l(mtx);
@@ -110,6 +110,12 @@ void wxTask(void*) {
   } else {
     Serial.printf("[geo] Open-Meteo current weather failed: code %d\n", code);
   }
+}
+
+// The work is in its own function: vTaskDelete never returns, so locals still in scope there (Strings,
+// JsonDocuments) are never destroyed and leak their heap on every run.
+void wxTask(void*) {
+  fetchWx();
   running = false;
   vTaskDelete(nullptr);
 }

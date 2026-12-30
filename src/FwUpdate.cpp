@@ -193,7 +193,7 @@ int checkOnce(String& tag, String& url, String& page, String& why) {
   return code;
 }
 
-void checkTask(void*) {
+void runCheck() {
   int code = 0;
   bool ok = false;
   String msg, tag, url, page, why;
@@ -241,6 +241,12 @@ void checkTask(void*) {
   Serial.printf("[upd] check: %s (running " FW_VERSION ")\n", msg.c_str());
   setStatus(msg);
   lastOk = ok;
+}
+
+// The work is in its own function: vTaskDelete never returns, so locals still in scope there (Strings,
+// JsonDocuments) are never destroyed and leak their heap on every run.
+void checkTask(void*) {
+  runCheck();
   running = false;
   vTaskDelete(nullptr);
 }
@@ -293,7 +299,7 @@ bool installOnce(const String& url, String& err) {
   return err.length() && retry;
 }
 
-void installTask(void*) {
+void runInstall() {
   String url;
   {
     Lock l(mtx);
@@ -335,6 +341,10 @@ void installTask(void*) {
     Lock l(mtx);
     progress = -1;
   }
+}
+
+void installTask(void*) {  // see checkTask
+  runInstall();
   inst = false;
   running = false;
   vTaskDelete(nullptr);
